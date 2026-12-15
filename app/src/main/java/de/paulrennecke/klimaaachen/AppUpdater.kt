@@ -32,16 +32,19 @@ data class AppReleaseInfo(
 sealed class UpdateCheckResult {
     data class UpdateAvailable(
         val currentVersion: String,
-        val release: AppReleaseInfo
+        val release: AppReleaseInfo,
+        val availablePreRelease: AppReleaseInfo? = null
     ) : UpdateCheckResult()
 
     data class UpToDate(
         val currentVersion: String,
-        val latestTag: String?
+        val latestTag: String?,
+        val availablePreRelease: AppReleaseInfo? = null
     ) : UpdateCheckResult()
 
     data class NoReleaseYet(
-        val currentVersion: String
+        val currentVersion: String,
+        val availablePreRelease: AppReleaseInfo? = null
     ) : UpdateCheckResult()
 
     data class Error(
@@ -52,8 +55,7 @@ sealed class UpdateCheckResult {
 object AppUpdater {
     private const val GITHUB_OWNER = "paulrennecke"
     private const val GITHUB_REPO = "klima-aachen"
-    private const val RELEASES_LATEST_URL =
-        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val REPO_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
     private const val RELEASES_LIST_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=15"
     private const val UPDATES_SUBDIR = "updates"
@@ -139,6 +141,45 @@ object AppUpdater {
         return ParsedSemVer(core = core, preRelease = pre)
     }
 
+    private fun parseReleaseInfo(json: JSONObject): AppReleaseInfo? {
+        if (json.optBoolean("draft", false)) return null
+        val tagName = json.optString("tag_name", "").trim()
+        if (tagName.isEmpty()) return null
+        val versionName = normalizeVersion(tagName)
+        val isPreRelease = json.optBoolean("prerelease", false) || versionName.contains('-')
+        val title = json.optString("name", "").trim().ifEmpty { tagName }
+        val releaseNotes = json.optString("body", "").trim()
+        val htmlUrl = json.optString("html_url", "$REPO_URL/releases/latest")
+
+        var apkUrl: String? = null
+        var apkName: String? = null
+        var apkSize = -1L
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                    apkName = name
+                    apkSize = asset.optLong("size", -1L)
+                    break
+                }
+            }
+        }
+        return AppReleaseInfo(
+            tagName = tagName,
+            versionName = versionName,
+            title = title,
+            releaseNotes = releaseNotes,
+            htmlUrl = htmlUrl,
+            apkDownloadUrl = apkUrl,
+            apkName = apkName,
+            apkSizeBytes = apkSize,
+            isPreRelease = isPreRelease
+        )
+    }
+
     suspend fun checkForUpdate(
         context: Context,
         includePreReleases: Boolean = KlimaStore.isIncludePreReleases(context)
@@ -146,8 +187,7 @@ object AppUpdater {
         val currentVersion = currentVersionName(context)
         var conn: HttpURLConnection? = null
         try {
-            val targetUrl = if (includePreReleases) RELEASES_LIST_URL else RELEASES_LATEST_URL
-            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+            conn = (URL(RELEASES_LIST_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
@@ -167,76 +207,51 @@ object AppUpdater {
             }
 
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = if (includePreReleases) {
-                val array = JSONArray(body)
-                var bestRelease: JSONObject? = null
-                var bestTag: String? = null
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    if (item.optBoolean("draft", false)) continue
-                    val itemTag = item.optString("tag_name", "").trim()
-                    if (itemTag.isEmpty()) continue
-                    if (bestTag == null || compareVersions(itemTag, bestTag) > 0) {
-                        bestRelease = item
-                        bestTag = itemTag
-                    }
+            val array = JSONArray(body)
+            var bestStable: AppReleaseInfo? = null
+            var bestAny: AppReleaseInfo? = null
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val info = parseReleaseInfo(item) ?: continue
+                if (bestAny == null || compareVersions(info.tagName, bestAny.tagName) > 0) {
+                    bestAny = info
                 }
-                bestRelease ?: return@withContext UpdateCheckResult.NoReleaseYet(currentVersion)
+                if (!info.isPreRelease && (bestStable == null || compareVersions(info.tagName, bestStable.tagName) > 0)) {
+                    bestStable = info
+                }
+            }
+
+            if (includePreReleases) {
+                val target = bestAny ?: return@withContext UpdateCheckResult.NoReleaseYet(currentVersion)
+                if (isNewerVersion(target.tagName, currentVersion)) {
+                    UpdateCheckResult.UpdateAvailable(currentVersion = currentVersion, release = target)
+                } else {
+                    UpdateCheckResult.UpToDate(currentVersion = currentVersion, latestTag = target.tagName)
+                }
             } else {
-                JSONObject(body)
-            }
-
-            val tagName = json.optString("tag_name", "").trim()
-            if (tagName.isEmpty()) {
-                return@withContext UpdateCheckResult.NoReleaseYet(currentVersion)
-            }
-
-            val versionName = normalizeVersion(tagName)
-            val isPreRelease = json.optBoolean("prerelease", false) || versionName.contains('-')
-            val title = json.optString("name", "").trim().ifEmpty { tagName }
-            val releaseNotes = json.optString("body", "").trim()
-            val htmlUrl = json.optString(
-                "html_url",
-                "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
-            )
-
-            var apkUrl: String? = null
-            var apkName: String? = null
-            var apkSize = -1L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
-                        apkName = name
-                        apkSize = asset.optLong("size", -1L)
-                        break
-                    }
+                val newerBeta = bestAny?.takeIf { candidate ->
+                    candidate.isPreRelease &&
+                        isNewerVersion(candidate.tagName, currentVersion) &&
+                        (bestStable == null || compareVersions(candidate.tagName, bestStable.tagName) > 0)
                 }
-            }
-
-            if (isNewerVersion(tagName, currentVersion)) {
-                UpdateCheckResult.UpdateAvailable(
-                    currentVersion = currentVersion,
-                    release = AppReleaseInfo(
-                        tagName = tagName,
-                        versionName = versionName,
-                        title = title,
-                        releaseNotes = releaseNotes,
-                        htmlUrl = htmlUrl,
-                        apkDownloadUrl = apkUrl,
-                        apkName = apkName,
-                        apkSizeBytes = apkSize,
-                        isPreRelease = isPreRelease
+                val target = bestStable
+                    ?: return@withContext UpdateCheckResult.NoReleaseYet(
+                        currentVersion = currentVersion,
+                        availablePreRelease = newerBeta
                     )
-                )
-            } else {
-                UpdateCheckResult.UpToDate(
-                    currentVersion = currentVersion,
-                    latestTag = tagName
-                )
+                if (isNewerVersion(target.tagName, currentVersion)) {
+                    UpdateCheckResult.UpdateAvailable(
+                        currentVersion = currentVersion,
+                        release = target,
+                        availablePreRelease = newerBeta
+                    )
+                } else {
+                    UpdateCheckResult.UpToDate(
+                        currentVersion = currentVersion,
+                        latestTag = target.tagName,
+                        availablePreRelease = newerBeta
+                    )
+                }
             }
         } catch (_: java.net.UnknownHostException) {
             UpdateCheckResult.Error("Keine Internetverbindung.")

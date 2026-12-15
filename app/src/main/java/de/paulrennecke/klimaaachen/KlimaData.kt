@@ -441,6 +441,14 @@ object KlimaStore {
         prefs(c).edit().putBoolean("mapGradientOverlayEnabled", enabled).commit()
     }
 
+    fun isDarkMapEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("darkMapEnabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setDarkMapEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("darkMapEnabled", enabled).commit()
+    }
+
     // --- In-App Updater ---
     fun isIncludePreReleases(c: Context): Boolean =
         prefs(c).getBoolean("includePreReleases", false)
@@ -617,6 +625,7 @@ object KlimaStore {
             .remove("alertGustThresholdMs")
             .remove("mapRelativeScale")
             .remove("mapGradientOverlayEnabled")
+            .remove("darkMapEnabled")
             .commit()
     }
 

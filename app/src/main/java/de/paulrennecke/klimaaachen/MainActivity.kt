@@ -268,12 +268,16 @@ class MainActivity : ComponentActivity() {
                 var mapMetric by remember { mutableStateOf(MapMetric.TEMPERATURE) }
                 var mapRelativeScale by remember { mutableStateOf(KlimaStore.isMapRelativeScale(this@MainActivity)) }
                 var mapGradientOverlay by remember { mutableStateOf(KlimaStore.isMapGradientOverlayEnabled(this@MainActivity)) }
+                var darkMapEnabled by remember { mutableStateOf(KlimaStore.isDarkMapEnabled(this@MainActivity)) }
                 var showMapScaleCard by remember { mutableStateOf(false) }
                 var mapViewRef by remember { mutableStateOf<MapView?>(null) }
                 var mapController by remember { mutableStateOf<IMapController?>(null) }
 
                 var availableUpdate by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
                 var showUpdateDialog by remember { mutableStateOf(false) }
+                var showUpToDateDialog by remember { mutableStateOf(false) }
+                var betaHintRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+                var betaHintCurrentVersion by remember { mutableStateOf("") }
                 var isCheckingUpdate by remember { mutableStateOf(false) }
 
                 fun checkForUpdatesManually() {
@@ -288,18 +292,32 @@ class MainActivity : ComponentActivity() {
                                 }
                                 is UpdateCheckResult.UpToDate -> {
                                     availableUpdate = null
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Du nutzt bereits die aktuellste Version (v${res.currentVersion}).",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    val beta = res.availablePreRelease
+                                    if (beta != null || !KlimaStore.isIncludePreReleases(this@MainActivity)) {
+                                        betaHintCurrentVersion = res.currentVersion
+                                        betaHintRelease = beta
+                                        showUpToDateDialog = true
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "App ist aktuell (v${res.currentVersion}).",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                                 is UpdateCheckResult.NoReleaseYet -> {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Noch kein GitHub-Release verfügbar (aktuell v${res.currentVersion}).",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    val beta = res.availablePreRelease
+                                    if (beta != null) {
+                                        betaHintCurrentVersion = res.currentVersion
+                                        betaHintRelease = beta
+                                        showUpToDateDialog = true
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Noch kein GitHub-Release verfügbar (v${res.currentVersion}).",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                                 is UpdateCheckResult.Error -> {
                                     Toast.makeText(
@@ -672,6 +690,7 @@ class MainActivity : ComponentActivity() {
                             mapMetric = mapMetric,
                             useRelativeScale = mapRelativeScale,
                             showGradientOverlay = mapGradientOverlay,
+                            darkMapEnabled = darkMapEnabled,
                             metricStats = mapMetricStats,
                             gpsLocation = gpsLocation,
                             manualLocation = manualLocation,
@@ -1275,6 +1294,7 @@ class MainActivity : ComponentActivity() {
                         onMapVisualSettingsChanged = {
                             mapRelativeScale = KlimaStore.isMapRelativeScale(this@MainActivity)
                             mapGradientOverlay = KlimaStore.isMapGradientOverlayEnabled(this@MainActivity)
+                            darkMapEnabled = KlimaStore.isDarkMapEnabled(this@MainActivity)
                         }
                     )
                 }
@@ -1389,7 +1409,98 @@ class MainActivity : ComponentActivity() {
                 if (showUpdateDialog && pendingUpdate != null) {
                     AppUpdateDialog(
                         update = pendingUpdate,
+                        onSwitchToPreRelease = { beta ->
+                            availableUpdate = UpdateCheckResult.UpdateAvailable(
+                                currentVersion = pendingUpdate.currentVersion,
+                                release = beta
+                            )
+                        },
                         onDismiss = { showUpdateDialog = false }
+                    )
+                }
+
+                if (showUpToDateDialog) {
+                    val pendingBetaHint = betaHintRelease
+                    AlertDialog(
+                        onDismissRequest = {
+                            showUpToDateDialog = false
+                            betaHintRelease = null
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = { Text("App ist aktuell") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Du nutzt bereits die neueste stabile Version (v$betaHintCurrentVersion).",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (pendingBetaHint != null) {
+                                            "Hinweis: Es ist eine neuere Vorabversion (v${pendingBetaHint.versionName}) zum Testen verfügbar. " +
+                                                "Vorabversionen kannst du auch dauerhaft unter Informationen → App-Updates aktivieren."
+                                        } else {
+                                            "Tipp: Vorabversionen (Beta) zum Testen neuer Funktionen lassen sich unter Informationen → App-Updates aktivieren."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            if (pendingBetaHint != null) {
+                                Button(
+                                    onClick = {
+                                        showUpToDateDialog = false
+                                        betaHintRelease = null
+                                        availableUpdate = UpdateCheckResult.UpdateAvailable(
+                                            currentVersion = betaHintCurrentVersion,
+                                            release = pendingBetaHint
+                                        )
+                                        showUpdateDialog = true
+                                    }
+                                ) {
+                                    Text("Vorabversion ansehen")
+                                }
+                            } else if (!showInfo) {
+                                Button(
+                                    onClick = {
+                                        showUpToDateDialog = false
+                                        showInfo = true
+                                    }
+                                ) {
+                                    Text("Informationen öffnen")
+                                }
+                            } else {
+                                Button(onClick = { showUpToDateDialog = false }) {
+                                    Text("OK")
+                                }
+                            }
+                        },
+                        dismissButton = if (pendingBetaHint != null || !showInfo) {
+                            {
+                                TextButton(
+                                    onClick = {
+                                        showUpToDateDialog = false
+                                        betaHintRelease = null
+                                    }
+                                ) {
+                                    Text("Schließen")
+                                }
+                            }
+                        } else null
                     )
                 }
             }
@@ -2240,6 +2351,7 @@ private fun OsmMapView(
     mapMetric: MapMetric,
     useRelativeScale: Boolean,
     showGradientOverlay: Boolean,
+    darkMapEnabled: Boolean,
     metricStats: MapMetricStats?,
     gpsLocation: GeoPoint?,
     manualLocation: GeoPoint,
@@ -2256,7 +2368,7 @@ private fun OsmMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isDarkMap = isSystemInDarkTheme()
+    val isDarkMap = darkMapEnabled
     val latestOnCenterChanged by rememberUpdatedState(onCenterChanged)
     val latestOnStationClick by rememberUpdatedState(onStationClick)
     val latestOnManualPinClick by rememberUpdatedState(onManualPinClick)
@@ -4288,6 +4400,7 @@ fun SettingsScreen(
     var maxDistanceKm by remember { mutableIntStateOf(KlimaStore.maxStationDistanceKm(context)) }
     var excludeStale by remember { mutableStateOf(KlimaStore.isExcludeStaleSensors(context)) }
     var updateIntervalMin by remember { mutableIntStateOf(KlimaStore.updateIntervalMinutes(context)) }
+    var darkMapEnabled by remember { mutableStateOf(KlimaStore.isDarkMapEnabled(context)) }
 
     // Alerts state
     var alertsEnabled by remember { mutableStateOf(KlimaStore.isAlertsEnabled(context)) }
@@ -5154,7 +5267,28 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                Text(
+                    text = "Karte",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
+                )
+
+                SettingsToggleItem(
+                    title = "Dunkler Kartenstil",
+                    description = "Dunkelt die Hintergrundkarte ab – angenehm bei Nacht oder im Dark Mode.",
+                    checked = darkMapEnabled,
+                    onCheckedChange = { enabled ->
+                        darkMapEnabled = enabled
+                        KlimaStore.setDarkMapEnabled(context, enabled)
+                        onMapVisualSettingsChanged()
+                    }
+                )
+
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(16.dp))
 
@@ -5339,6 +5473,7 @@ fun SettingsScreen(
                         maxDistanceKm = KlimaStore.maxStationDistanceKm(context)
                         excludeStale = KlimaStore.isExcludeStaleSensors(context)
                         updateIntervalMin = KlimaStore.updateIntervalMinutes(context)
+                        darkMapEnabled = KlimaStore.isDarkMapEnabled(context)
                         onMapVisualSettingsChanged()
                         alertsEnabled = KlimaStore.isAlertsEnabled(context)
                         alertHeatEnabled = KlimaStore.isAlertHeatEnabled(context)
@@ -5616,6 +5751,37 @@ fun InfoScreen(
                                             Spacer(Modifier.width(6.dp))
                                             Text("Jetzt nach Updates suchen")
                                         }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { openExternalUrl(AppUpdater.REPO_URL) }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = "GitHub-Repository & Releases",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "github.com/paulrennecke/klima-aachen",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = "GitHub-Repository öffnen",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -5987,6 +6153,7 @@ private fun SettingsToggleItem(
 @Composable
 private fun AppUpdateDialog(
     update: UpdateCheckResult.UpdateAvailable,
+    onSwitchToPreRelease: (AppReleaseInfo) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -6088,6 +6255,38 @@ private fun AppUpdateDialog(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                             }
+                        }
+                    }
+                }
+
+                val newerBeta = update.availablePreRelease
+                if (newerBeta != null && !release.isPreRelease) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isDownloading) { onSwitchToPreRelease(newerBeta) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Hinweis: Auch neuere Vorabversion v${newerBeta.versionName} verfügbar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Ansehen",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
