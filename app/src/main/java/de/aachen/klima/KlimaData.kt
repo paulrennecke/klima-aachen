@@ -387,6 +387,23 @@ object KlimaStore {
         prefs(c).edit().putBoolean("hasShownWidgetPinPrompt", shown).commit()
     }
 
+    // --- Map Color Scale & Relative Gradient Overlay ---
+    fun isMapRelativeScale(c: Context): Boolean =
+        prefs(c).getBoolean("mapRelativeScale", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapRelativeScale(c: Context, relative: Boolean) {
+        prefs(c).edit().putBoolean("mapRelativeScale", relative).commit()
+    }
+
+    fun isMapGradientOverlayEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapGradientOverlayEnabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapGradientOverlayEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapGradientOverlayEnabled", enabled).commit()
+    }
+
     // --- Per-Widget Instance Configuration (falls back to global defaults) ---
     private fun wKey(appWidgetId: Int, key: String) = "w_${appWidgetId}_$key"
 
@@ -552,6 +569,8 @@ object KlimaStore {
             .remove("alertFrostThresholdC")
             .remove("alertGustEnabled")
             .remove("alertGustThresholdMs")
+            .remove("mapRelativeScale")
+            .remove("mapGradientOverlayEnabled")
             .commit()
     }
 

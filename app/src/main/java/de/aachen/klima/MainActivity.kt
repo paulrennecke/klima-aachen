@@ -10,11 +10,15 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -34,6 +38,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -59,7 +64,9 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Public
@@ -109,7 +116,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osmdroid.api.IMapController
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
@@ -130,13 +139,26 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.Projection
 import org.osmdroid.views.overlay.FolderOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlin.math.tan
 
 class MainActivity : ComponentActivity() {
 
@@ -236,6 +258,10 @@ class MainActivity : ComponentActivity() {
                 var showInfo by remember { mutableStateOf(false) }
                 var showStationList by remember { mutableStateOf(false) }
                 var mapMetric by remember { mutableStateOf(MapMetric.TEMPERATURE) }
+                var mapRelativeScale by remember { mutableStateOf(KlimaStore.isMapRelativeScale(this@MainActivity)) }
+                var mapGradientOverlay by remember { mutableStateOf(KlimaStore.isMapGradientOverlayEnabled(this@MainActivity)) }
+                var showMapScaleCard by remember { mutableStateOf(false) }
+                var mapViewRef by remember { mutableStateOf<MapView?>(null) }
                 var mapController by remember { mutableStateOf<IMapController?>(null) }
 
                 val activityLifecycleOwner = LocalLifecycleOwner.current
@@ -258,6 +284,13 @@ class MainActivity : ComponentActivity() {
                     getPlacedWidgetIds(this@MainActivity).toList()
                 }
 
+                fun focusMapOn(point: GeoPoint, minZoom: Double = 15.5, durationMs: Long = 280L) {
+                    val currentZoom = mapViewRef?.zoomLevelDouble ?: 14.0
+                    val targetZoom = max(currentZoom, minZoom)
+                    mapController?.stopAnimation(false)
+                    mapController?.animateTo(point, targetZoom, durationMs)
+                }
+
                 fun startEditingPin(targetWidgetId: Int?, returnToSettings: Boolean) {
                     val targetLoc = if (targetWidgetId != null) {
                         KlimaStore.widgetManualLocationOrDefault(this@MainActivity, targetWidgetId)
@@ -273,8 +306,7 @@ class MainActivity : ComponentActivity() {
                     showStationList = false
                     editingLocation = targetLoc
                     isEditingLocation = true
-                    mapController?.stopAnimation(false)
-                    mapController?.setCenter(targetLoc)
+                    focusMapOn(targetLoc, minZoom = 15.5, durationMs = 280L)
                 }
 
                 // Prompt to pin the widget on first open if no widget is placed on the home screen yet
@@ -310,10 +342,10 @@ class MainActivity : ComponentActivity() {
                         if (isEditingLocation) {
                             editingLocation = pt
                         }
-                        mapController?.animateTo(pt, null, 280L)
+                        focusMapOn(pt, minZoom = 15.5, durationMs = 280L)
                     } else if (!hasCenteredOnInitialGps && !isEditingLocation && pendingIntent == null) {
                         hasCenteredOnInitialGps = true
-                        mapController?.animateTo(pt, null, 280L)
+                        focusMapOn(pt, minZoom = 15.0, durationMs = 280L)
                     }
                 }
 
@@ -488,6 +520,10 @@ class MainActivity : ComponentActivity() {
                 val mapButtonContainer = MaterialTheme.colorScheme.surfaceContainerHigh
                 val mapButtonContent = MaterialTheme.colorScheme.onSurface
 
+                val mapMetricStats = remember(stations, mapMetric) {
+                    computeMapMetricStats(stations, mapMetric)
+                }
+
                 Scaffold(
                     floatingActionButton = {
                         Column(
@@ -520,7 +556,7 @@ class MainActivity : ComponentActivity() {
                                     if (hasLocationPermission()) {
                                         gpsLocation?.let { pt ->
                                             if (isEditingLocation) editingLocation = pt
-                                            mapController?.animateTo(pt, null, 280L)
+                                            focusMapOn(pt, minZoom = 15.5, durationMs = 280L)
                                         }
                                         requestCurrentGpsLocation { pt ->
                                             updateGpsLocation(pt, animate = true)
@@ -547,6 +583,9 @@ class MainActivity : ComponentActivity() {
                             initialCenter = initialMapCenter,
                             stations = stations,
                             mapMetric = mapMetric,
+                            useRelativeScale = mapRelativeScale,
+                            showGradientOverlay = mapGradientOverlay,
+                            metricStats = mapMetricStats,
                             gpsLocation = gpsLocation,
                             manualLocation = manualLocation,
                             activeManualPoint = activeManualPoint,
@@ -554,7 +593,10 @@ class MainActivity : ComponentActivity() {
                             widgetManualPins = widgetManualPins,
                             gpsNearestStations = gpsNearestStations,
                             manualNearestStations = manualNearestStations,
-                            onMapReady = { mapController = it },
+                            onMapReady = { mv ->
+                                mapViewRef = mv
+                                mapController = mv.controller
+                            },
                             onCenterChanged = { center ->
                                 if (isEditingLocation) {
                                     editingLocation = center
@@ -563,6 +605,9 @@ class MainActivity : ComponentActivity() {
                             onStationClick = { s ->
                                 selectedStation = s
                                 showBottomSheet = true
+                            },
+                            onManualPinClick = {
+                                startEditingPin(targetWidgetId = null, returnToSettings = false)
                             },
                             onWidgetPinClick = { wid ->
                                 startEditingPin(targetWidgetId = wid, returnToSettings = false)
@@ -730,23 +775,77 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            FloatingActionButton(
-                                onClick = {
-                                    settingsTargetWidgetId = null
-                                    settingsOpenSeq++
-                                    widgetPinsVersion++
-                                    showSettings = true
-                                },
+                            Column(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(16.dp)
-                                    .size(48.dp),
-                                containerColor = mapButtonContainer,
-                                contentColor = mapButtonContent
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = "Einstellungen"
+                                FloatingActionButton(
+                                    onClick = {
+                                        settingsTargetWidgetId = null
+                                        settingsOpenSeq++
+                                        widgetPinsVersion++
+                                        showSettings = true
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                    containerColor = mapButtonContainer,
+                                    contentColor = mapButtonContent
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Einstellungen"
+                                    )
+                                }
+
+                                FloatingActionButton(
+                                    onClick = { showMapScaleCard = !showMapScaleCard },
+                                    modifier = Modifier.size(48.dp),
+                                    containerColor = if (showMapScaleCard) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        mapButtonContainer
+                                    },
+                                    contentColor = if (showMapScaleCard) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        mapButtonContent
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Layers,
+                                        contentDescription = "Farbskala & Verlauf-Overlay"
+                                    )
+                                }
+                            }
+
+                            // Collapsible color scale legend + quick toggles (Fest/Relativ & Verlauf-Overlay)
+                            AnimatedVisibility(
+                                visible = showMapScaleCard,
+                                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
+                                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(start = 16.dp, end = 70.dp, top = 74.dp)
+                                    .widthIn(max = 420.dp)
+                                    .fillMaxWidth()
+                            ) {
+                                MapColorScaleCard(
+                                    mapMetric = mapMetric,
+                                    useRelativeScale = mapRelativeScale,
+                                    showGradientOverlay = mapGradientOverlay,
+                                    stats = mapMetricStats,
+                                    containerColor = mapButtonContainer,
+                                    contentColor = mapButtonContent,
+                                    onToggleRelativeScale = { rel ->
+                                        mapRelativeScale = rel
+                                        KlimaStore.setMapRelativeScale(this@MainActivity, rel)
+                                    },
+                                    onToggleGradientOverlay = { enabled ->
+                                        mapGradientOverlay = enabled
+                                        KlimaStore.setMapGradientOverlayEnabled(this@MainActivity, enabled)
+                                    }
                                 )
                             }
 
@@ -801,13 +900,20 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 if (editingWidgetNum != null) {
-                                    Text(
-                                        text = "$editingWidgetNum",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        modifier = Modifier.offset(y = (-5).dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(y = (-5.5).dp)
+                                            .size(20.dp)
+                                            .background(activePinTint, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "$editingWidgetNum",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
 
@@ -867,8 +973,7 @@ class MainActivity : ComponentActivity() {
                                                 onClick = {
                                                     editingTargetWidgetId = null
                                                     editingLocation = manualLocation
-                                                    mapController?.stopAnimation(false)
-                                                    mapController?.animateTo(manualLocation, null, 240L)
+                                                    focusMapOn(manualLocation, minZoom = 15.5, durationMs = 240L)
                                                 },
                                                 label = { Text("Standard") }
                                             )
@@ -881,8 +986,7 @@ class MainActivity : ComponentActivity() {
                                                         val loc = KlimaStore.widgetManualLocationOrDefault(this@MainActivity, wid)
                                                             .let { GeoPoint(it.first, it.second) }
                                                         editingLocation = loc
-                                                        mapController?.stopAnimation(false)
-                                                        mapController?.animateTo(loc, null, 240L)
+                                                        focusMapOn(loc, minZoom = 15.5, durationMs = 240L)
                                                     },
                                                     label = {
                                                         Text(if (hasOwn) "Widget #${idx + 1} •" else "Widget #${idx + 1}")
@@ -892,32 +996,46 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
 
+                                    if (editingTargetWidgetId != null && editingWidgetHasCustom) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val wid = editingTargetWidgetId!!
+                                                KlimaStore.clearWidgetManualLocation(this@MainActivity, wid)
+                                                widgetPinsVersion++
+                                                scope.launch {
+                                                    SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                                }
+                                                isEditingLocation = false
+                                                if (returnToSettingsAfterEdit) {
+                                                    settingsTargetWidgetId = wid
+                                                    showSettings = true
+                                                    returnToSettingsAfterEdit = false
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            ),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Widget-Standort entfernen (Standard)")
+                                        }
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.End,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (editingTargetWidgetId != null && editingWidgetHasCustom) {
-                                            TextButton(
-                                                onClick = {
-                                                    val wid = editingTargetWidgetId!!
-                                                    KlimaStore.clearWidgetManualLocation(this@MainActivity, wid)
-                                                    widgetPinsVersion++
-                                                    scope.launch {
-                                                        SensorWidget.syncAndUpdateAll(this@MainActivity)
-                                                    }
-                                                    isEditingLocation = false
-                                                    if (returnToSettingsAfterEdit) {
-                                                        settingsTargetWidgetId = wid
-                                                        showSettings = true
-                                                        returnToSettingsAfterEdit = false
-                                                    }
-                                                }
-                                            ) {
-                                                Text("Standard")
-                                            }
-                                            Spacer(Modifier.weight(1f))
-                                        }
                                         TextButton(
                                             onClick = {
                                                 val wid = editingTargetWidgetId
@@ -984,7 +1102,11 @@ class MainActivity : ComponentActivity() {
                         onPickManualLocationOnMap = { wid ->
                             startEditingPin(targetWidgetId = wid, returnToSettings = true)
                         },
-                        onWidgetPinsChanged = { widgetPinsVersion++ }
+                        onWidgetPinsChanged = { widgetPinsVersion++ },
+                        onMapVisualSettingsChanged = {
+                            mapRelativeScale = KlimaStore.isMapRelativeScale(this@MainActivity)
+                            mapGradientOverlay = KlimaStore.isMapGradientOverlayEnabled(this@MainActivity)
+                        }
                     )
                 }
 
@@ -1127,7 +1249,13 @@ fun KlimaTheme(
 private const val GPS_DOT_COLOR = 0xFF1E88E5.toInt()
 private const val MANUAL_PIN_COLOR = 0xFFD32F2F.toInt()
 private const val WIDGET_PIN_COLOR = 0xFF5E35B1.toInt()
-private const val WIDGET_PIN_BADGE_COLOR = 0xFF4527A0.toInt()
+
+private fun formatMapValue(value: Double, minDecimals: Int = 0, suffix: String = ""): String {
+    val clean = if (value == 0.0) 0.0 else value
+    val pattern = if (minDecimals > 0) "0." + "0".repeat(minDecimals) + "###" else "0.####"
+    val formatted = DecimalFormat(pattern, DecimalFormatSymbols(Locale.GERMANY)).format(clean)
+    return "$formatted$suffix"
+}
 
 private fun createBlueGpsDotBitmap(density: Float): Bitmap {
     val size = (18f * density).toInt().coerceAtLeast(32)
@@ -1184,18 +1312,18 @@ private fun createWidgetPinDrawable(
     vector?.setBounds(0, 0, sizePx, sizePx)
     vector?.draw(canvas)
 
-    // Solid dark-violet fill inside the pin head circle + crisp white widget number
+    // Solid filled pin head covering the inner hole completely + crisp white widget number
     val cx = sizePx * 0.5f
     val cy = sizePx * (9f / 24f)
-    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = WIDGET_PIN_BADGE_COLOR
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = pinColor
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(cx, cy, sizePx * 0.19f, badgePaint)
+    canvas.drawCircle(cx, cy, sizePx * 0.24f, fillPaint)
 
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = sizePx * 0.27f
+        textSize = sizePx * 0.30f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
@@ -1208,13 +1336,701 @@ private fun createWidgetPinDrawable(
 enum class MapMetric(
     val label: String,
     val shortLabel: String,
+    val unit: String,
+    val markerSuffix: String,
+    val minDecimals: Int,
+    val minRelativeSpan: Double,
+    val invertRelativeGradient: Boolean,
     val icon: ImageVector
 ) {
-    TEMPERATURE("Temperatur", "Temp", Icons.Default.Thermostat),
-    WIND("Wind", "Wind", Icons.Default.Air),
-    GUST("Böen", "Böen", Icons.Default.Storm),
-    HUMIDITY("Feuchte", "Feuchte", Icons.Default.WaterDrop),
-    SOLAR("Sonne", "Sonne", Icons.Default.WbSunny)
+    TEMPERATURE("Temperatur", "Temp", "°C", "°", 1, 0.6, false, Icons.Default.Thermostat),
+    WIND("Wind", "Wind", "m/s", "", 1, 0.5, false, Icons.Default.Air),
+    GUST("Böen", "Böen", "m/s", "", 1, 1.0, false, Icons.Default.Storm),
+    HUMIDITY("Feuchte", "Feuchte", "%", "%", 0, 4.0, true, Icons.Default.WaterDrop),
+    SOLAR("Sonne", "Sonne", "W/m²", "", 0, 20.0, false, Icons.Default.WbSunny);
+
+    fun extractValue(s: Sensor): Double? = when (this) {
+        TEMPERATURE -> s.temperature
+        WIND -> s.windSpeed
+        GUST -> listOfNotNull(s.gust, s.windGust3s).maxOrNull()
+        HUMIDITY -> s.humidity
+        SOLAR -> s.solarRadiation
+    }
+}
+
+private data class FixedScaleBand(
+    val upperExclusive: Double?,
+    val color: Int
+)
+
+private data class MapMetricStats(
+    val min: Double,
+    val mean: Double,
+    val max: Double,
+    val maxDeviation: Double
+)
+
+private val RELATIVE_MARKER_RAMP_STANDARD = listOf(
+    0.00f to 0xFF1565C0.toInt(),
+    0.20f to 0xFF1E88E5.toInt(),
+    0.38f to 0xFF26A69A.toInt(),
+    0.52f to 0xFF43A047.toInt(),
+    0.68f to 0xFFD9A300.toInt(),
+    0.84f to 0xFFFB8C00.toInt(),
+    1.00f to 0xFFC62828.toInt()
+)
+
+private val RELATIVE_MARKER_RAMP_HUMIDITY = listOf(
+    0.00f to 0xFFFB8C00.toInt(),
+    0.25f to 0xFF66BB6A.toInt(),
+    0.50f to 0xFF26A69A.toInt(),
+    0.75f to 0xFF1E88E5.toInt(),
+    1.00f to 0xFF1565C0.toInt()
+)
+
+// Diverging RdBu palette matching Umweltzwilling Aachen (temperature_anomaly_current_macspeedz)
+private val UMWELTZWILLING_RDBU_RAMP = listOf(
+    0.00f to 0xFF053061.toInt(),
+    0.14f to 0xFF2166AC.toInt(),
+    0.28f to 0xFF4393C3.toInt(),
+    0.40f to 0xFF92C5DE.toInt(),
+    0.47f to 0xFFD1E5F0.toInt(),
+    0.50f to 0xFFF7F7F7.toInt(),
+    0.53f to 0xFFFDDBC7.toInt(),
+    0.60f to 0xFFF4A582.toInt(),
+    0.72f to 0xFFD6604D.toInt(),
+    0.86f to 0xFFB2182B.toInt(),
+    1.00f to 0xFF67001F.toInt()
+)
+
+private fun relativeMarkerRamp(metric: MapMetric): List<Pair<Float, Int>> =
+    if (metric.invertRelativeGradient) RELATIVE_MARKER_RAMP_HUMIDITY else RELATIVE_MARKER_RAMP_STANDARD
+
+private fun fixedScaleBands(metric: MapMetric): List<FixedScaleBand> = when (metric) {
+    MapMetric.TEMPERATURE -> listOf(
+        FixedScaleBand(0.0, 0xFF1565C0.toInt()),
+        FixedScaleBand(5.0, 0xFF42A5F5.toInt()),
+        FixedScaleBand(10.0, 0xFF66BB6A.toInt()),
+        FixedScaleBand(15.0, 0xFFE6B800.toInt()),
+        FixedScaleBand(20.0, 0xFFFB8C00.toInt()),
+        FixedScaleBand(25.0, 0xFFEF5350.toInt()),
+        FixedScaleBand(null, 0xFFC62828.toInt())
+    )
+    MapMetric.WIND -> listOf(
+        FixedScaleBand(2.0, 0xFF42A5F5.toInt()),
+        FixedScaleBand(5.0, 0xFF26A69A.toInt()),
+        FixedScaleBand(8.0, 0xFFFFA726.toInt()),
+        FixedScaleBand(12.0, 0xFFEF5350.toInt()),
+        FixedScaleBand(null, 0xFFB71C1C.toInt())
+    )
+    MapMetric.GUST -> listOf(
+        FixedScaleBand(5.0, 0xFF42A5F5.toInt()),
+        FixedScaleBand(10.0, 0xFF26A69A.toInt()),
+        FixedScaleBand(15.0, 0xFFFB8C00.toInt()),
+        FixedScaleBand(20.0, 0xFFEF5350.toInt()),
+        FixedScaleBand(null, 0xFFB71C1C.toInt())
+    )
+    MapMetric.HUMIDITY -> listOf(
+        FixedScaleBand(35.0, 0xFFFB8C00.toInt()),
+        FixedScaleBand(55.0, 0xFF66BB6A.toInt()),
+        FixedScaleBand(75.0, 0xFF26A69A.toInt()),
+        FixedScaleBand(90.0, 0xFF42A5F5.toInt()),
+        FixedScaleBand(null, 0xFF1565C0.toInt())
+    )
+    MapMetric.SOLAR -> listOf(
+        FixedScaleBand(50.0, 0xFF546E7A.toInt()),
+        FixedScaleBand(200.0, 0xFF26A69A.toInt()),
+        FixedScaleBand(450.0, 0xFFE6B800.toInt()),
+        FixedScaleBand(700.0, 0xFFFB8C00.toInt()),
+        FixedScaleBand(null, 0xFFE53935.toInt())
+    )
+}
+
+private fun interpolateRgbRamp(t: Float, stops: List<Pair<Float, Int>>): Int {
+    val clamped = t.coerceIn(0f, 1f)
+    if (clamped <= stops.first().first) return stops.first().second
+    if (clamped >= stops.last().first) return stops.last().second
+    for (i in 0 until stops.lastIndex) {
+        val (t0, c0) = stops[i]
+        val (t1, c1) = stops[i + 1]
+        if (clamped <= t1) {
+            val f = ((clamped - t0) / (t1 - t0)).coerceIn(0f, 1f)
+            val r = (android.graphics.Color.red(c0) + (android.graphics.Color.red(c1) - android.graphics.Color.red(c0)) * f).roundToInt()
+            val g = (android.graphics.Color.green(c0) + (android.graphics.Color.green(c1) - android.graphics.Color.green(c0)) * f).roundToInt()
+            val b = (android.graphics.Color.blue(c0) + (android.graphics.Color.blue(c1) - android.graphics.Color.blue(c0)) * f).roundToInt()
+            return android.graphics.Color.rgb(r, g, b)
+        }
+    }
+    return stops.last().second
+}
+
+private fun computeMapMetricStats(stations: List<Sensor>, metric: MapMetric): MapMetricStats? {
+    val nowMs = System.currentTimeMillis()
+    val freshValues = stations.filter { !it.isStale(nowMs) }.mapNotNull { metric.extractValue(it) }
+    val values = freshValues.ifEmpty { stations.mapNotNull { metric.extractValue(it) } }
+    if (values.isEmpty()) return null
+    val min = values.min()
+    val max = values.max()
+    val mean = values.average()
+    val maxDev = max(max - mean, mean - min).coerceAtLeast(metric.minRelativeSpan * 0.5)
+    return MapMetricStats(min = min, mean = mean, max = max, maxDeviation = maxDev)
+}
+
+private fun fixedColorForMetric(metric: MapMetric, value: Double?): Int {
+    if (value == null) return 0xFF78909C.toInt()
+    val bands = fixedScaleBands(metric)
+    for (band in bands) {
+        if (band.upperExclusive == null || value < band.upperExclusive) {
+            return band.color
+        }
+    }
+    return bands.last().color
+}
+
+private fun relativeColorForMetric(metric: MapMetric, value: Double?, stats: MapMetricStats?): Int {
+    if (value == null) return 0xFF78909C.toInt()
+    if (stats == null) return fixedColorForMetric(metric, value)
+    val span = stats.max - stats.min
+    val t = if (span >= metric.minRelativeSpan) {
+        ((value - stats.min) / span).toFloat()
+    } else {
+        val half = metric.minRelativeSpan * 0.5
+        ((value - (stats.mean - half)) / metric.minRelativeSpan).toFloat()
+    }.coerceIn(0f, 1f)
+    return interpolateRgbRamp(t, relativeMarkerRamp(metric))
+}
+
+private data class GradientOverlayData(
+    val bitmap: Bitmap,
+    val north: Double,
+    val south: Double,
+    val west: Double,
+    val east: Double
+)
+
+private fun latToMercatorY(latDeg: Double): Double {
+    val rad = Math.toRadians(latDeg.coerceIn(-85.0, 85.0))
+    return ln(tan(PI / 4.0 + rad / 2.0))
+}
+
+private fun mercatorYToLat(mercY: Double): Double =
+    Math.toDegrees(2.0 * atan(exp(mercY)) - PI / 2.0)
+
+private fun buildRelativeGradientOverlayData(
+    stations: List<Sensor>,
+    metric: MapMetric,
+    stats: MapMetricStats?
+): GradientOverlayData? {
+    if (stats == null) return null
+    val nowMs = System.currentTimeMillis()
+    val fresh = stations.mapNotNull { s ->
+        if (s.isStale(nowMs)) return@mapNotNull null
+        val v = metric.extractValue(s) ?: return@mapNotNull null
+        Triple(s.lat, s.lon, v)
+    }
+    val points = if (fresh.size >= 2) fresh else stations.mapNotNull { s ->
+        val v = metric.extractValue(s) ?: return@mapNotNull null
+        Triple(s.lat, s.lon, v)
+    }
+    if (points.size < 2) return null
+
+    var minLat = Double.POSITIVE_INFINITY
+    var maxLat = Double.NEGATIVE_INFINITY
+    var minLon = Double.POSITIVE_INFINITY
+    var maxLon = Double.NEGATIVE_INFINITY
+    for ((lat, lon, _) in points) {
+        if (lat < minLat) minLat = lat
+        if (lat > maxLat) maxLat = lat
+        if (lon < minLon) minLon = lon
+        if (lon > maxLon) maxLon = lon
+    }
+
+    val padLat = 0.036 // ~4 km feathering margin
+    val padLon = 0.056 // ~4 km at 50.77°N
+    val north = maxLat + padLat
+    val south = minLat - padLat
+    val west = minLon - padLon
+    val east = maxLon + padLon
+
+    val mercNorth = latToMercatorY(north)
+    val mercSouth = latToMercatorY(south)
+    val mercSpanY = (mercNorth - mercSouth).coerceAtLeast(1e-6)
+    val radSpanX = Math.toRadians((east - west).coerceAtLeast(1e-6))
+
+    val width = 180
+    val height = ((mercSpanY / radSpanX) * width).roundToInt().coerceIn(100, 220)
+
+    val centerLat = (north + south) * 0.5
+    val centerLon = (east + west) * 0.5
+    val kmPerDegLat = 111.32
+    val kmPerDegLon = 111.32 * cos(Math.toRadians(centerLat))
+
+    val n = points.size
+    val sx = FloatArray(n)
+    val sy = FloatArray(n)
+    val sv = FloatArray(n)
+    for (i in 0 until n) {
+        val (lat, lon, v) = points[i]
+        sx[i] = ((lon - centerLon) * kmPerDegLon).toFloat()
+        sy[i] = ((lat - centerLat) * kmPerDegLat).toFloat()
+        sv[i] = v.toFloat()
+    }
+
+    val pixels = IntArray(width * height)
+    val mean = stats.mean
+    val invMaxDev = 1.0 / stats.maxDeviation
+    val invert = metric.invertRelativeGradient
+    val rFull = 1.6f
+    val rFade = 3.6f
+    val rFadeSq = rFade * rFade
+    val invFadeSpan = 1f / (rFade - rFull)
+
+    val colPxKm = FloatArray(width)
+    for (gx in 0 until width) {
+        val lon = west + ((gx + 0.5) / width) * (east - west)
+        colPxKm[gx] = ((lon - centerLon) * kmPerDegLon).toFloat()
+    }
+
+    for (gy in 0 until height) {
+        val mercY = mercNorth - ((gy + 0.5) / height) * mercSpanY
+        val lat = mercatorYToLat(mercY)
+        val pyKm = ((lat - centerLat) * kmPerDegLat).toFloat()
+        val rowOffset = gy * width
+
+        for (gx in 0 until width) {
+            val pxKm = colPxKm[gx]
+            var wSum = 0f
+            var vSum = 0f
+            var minD2 = Float.MAX_VALUE
+            for (i in 0 until n) {
+                val dx = pxKm - sx[i]
+                val dy = pyKm - sy[i]
+                val d2 = dx * dx + dy * dy
+                if (d2 < minD2) minD2 = d2
+                val d2s = d2 + 0.12f
+                val w = 1f / (d2s * d2s)
+                wSum += w
+                vSum += w * sv[i]
+            }
+
+            if (minD2 >= rFadeSq || wSum <= 0f) {
+                pixels[rowOffset + gx] = 0
+                continue
+            }
+
+            val edgeMask = if (minD2 <= rFull * rFull) {
+                1f
+            } else {
+                val dKm = sqrt(minD2)
+                val f = ((dKm - rFull) * invFadeSpan).coerceIn(0f, 1f)
+                1f - (f * f * (3f - 2f * f))
+            }
+
+            val v = (vSum / wSum).toDouble()
+            val u = ((v - mean) * invMaxDev).coerceIn(-1.0, 1.0)
+            val t = (if (invert) (1.0 - u) * 0.5 else (u + 1.0) * 0.5).toFloat()
+            val rgb = interpolateRgbRamp(t, UMWELTZWILLING_RDBU_RAMP)
+            val absU = abs(u).toFloat()
+            val baseAlpha = 0.26f + 0.42f * absU.pow(0.75f)
+            val alpha = (255f * baseAlpha * edgeMask).roundToInt().coerceIn(0, 255)
+            pixels[rowOffset + gx] = (alpha shl 24) or (rgb and 0x00FFFFFF)
+        }
+    }
+
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+    return GradientOverlayData(
+        bitmap = bmp,
+        north = north,
+        south = south,
+        west = west,
+        east = east
+    )
+}
+
+private class RelativeGradientOverlay : Overlay() {
+    @Volatile
+    private var data: GradientOverlayData? = null
+    private val topLeftPt = Point()
+    private val bottomRightPt = Point()
+    private val dstRect = Rect()
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    fun setData(newData: GradientOverlayData?) {
+        data = newData
+    }
+
+    override fun draw(canvas: Canvas?, projection: Projection?) {
+        val d = data ?: return
+        val c = canvas ?: return
+        val p = projection ?: return
+        if (d.bitmap.isRecycled) return
+        p.toPixels(GeoPoint(d.north, d.west), topLeftPt)
+        p.toPixels(GeoPoint(d.south, d.east), bottomRightPt)
+        dstRect.set(topLeftPt.x, topLeftPt.y, bottomRightPt.x, bottomRightPt.y)
+        if (dstRect.width() <= 0 || dstRect.height() <= 0) return
+        c.drawBitmap(d.bitmap, null, dstRect, bitmapPaint)
+    }
+}
+
+/**
+ * Google-Maps-style one-finger zoom: double-tap and hold, then drag down to zoom in or up to zoom out.
+ * A quick double-tap without dragging keeps the standard animated zoom-in at the tapped position.
+ */
+private class DoubleTapDragZoomOverlay(context: Context) : Overlay() {
+    private val density = context.resources.displayMetrics.density
+    private val dragSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val quickTapMaxDurationMs = 350L
+    private val pixelsPerZoomLevel = 150f * density
+
+    private var inDoubleTap = false
+    private var isDraggingZoom = false
+    private var downTimeMs = 0L
+    private var startX = 0f
+    private var startY = 0f
+    private var dragAnchorY = 0f
+    private var startZoom = 14.0
+    private var suppressFlingUntilMs = 0L
+
+    override fun onTouchEvent(event: MotionEvent, mapView: MapView): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                inDoubleTap = false
+                isDraggingZoom = false
+            }
+        }
+        return false
+    }
+
+    override fun onDoubleTap(e: MotionEvent, mapView: MapView): Boolean {
+        inDoubleTap = true
+        isDraggingZoom = false
+        downTimeMs = SystemClock.uptimeMillis()
+        startX = e.x
+        startY = e.y
+        dragAnchorY = e.y
+        startZoom = mapView.zoomLevelDouble
+        return true
+    }
+
+    override fun onDoubleTapEvent(e: MotionEvent, mapView: MapView): Boolean {
+        if (!inDoubleTap) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> return true
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!isDraggingZoom) {
+                    if (abs(e.y - startY) > dragSlop) {
+                        isDraggingZoom = true
+                        dragAnchorY = e.y
+                        mapView.controller.stopAnimation(false)
+                    }
+                }
+                if (isDraggingZoom) {
+                    val dy = e.y - dragAnchorY
+                    val zoomDelta = (dy / pixelsPerZoomLevel).toDouble()
+                    val targetZoom = (startZoom + zoomDelta)
+                        .coerceIn(mapView.minZoomLevel, mapView.maxZoomLevel)
+                    mapView.controller.setZoom(targetZoom)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val wasDragging = isDraggingZoom
+                val holdDurationMs = SystemClock.uptimeMillis() - downTimeMs
+                inDoubleTap = false
+                isDraggingZoom = false
+                if (wasDragging) {
+                    suppressFlingUntilMs = SystemClock.uptimeMillis() + 150L
+                } else if (holdDurationMs <= quickTapMaxDurationMs) {
+                    mapView.controller.zoomInFixing(startX.toInt(), startY.toInt())
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                inDoubleTap = false
+                isDraggingZoom = false
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun onScroll(
+        pEvent1: MotionEvent?,
+        pEvent2: MotionEvent?,
+        pDistanceX: Float,
+        pDistanceY: Float,
+        pMapView: MapView?
+    ): Boolean = inDoubleTap
+
+    override fun onFling(
+        pEvent1: MotionEvent?,
+        pEvent2: MotionEvent?,
+        pVelocityX: Float,
+        pVelocityY: Float,
+        pMapView: MapView?
+    ): Boolean = inDoubleTap || SystemClock.uptimeMillis() <= suppressFlingUntilMs
+}
+
+@Composable
+private fun MapColorScaleCard(
+    mapMetric: MapMetric,
+    useRelativeScale: Boolean,
+    showGradientOverlay: Boolean,
+    stats: MapMetricStats?,
+    containerColor: Color,
+    contentColor: Color,
+    onToggleRelativeScale: (Boolean) -> Unit,
+    onToggleGradientOverlay: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor.copy(alpha = 0.94f),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                        .padding(3.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val fixedSelected = !useRelativeScale
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (fixedSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { if (!fixedSelected) onToggleRelativeScale(false) }
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Fest",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (fixedSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (fixedSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    contentColor.copy(alpha = 0.76f)
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (useRelativeScale) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { if (!useRelativeScale) onToggleRelativeScale(true) }
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Relativ",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (useRelativeScale) FontWeight.Bold else FontWeight.Medium,
+                                color = if (useRelativeScale) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    contentColor.copy(alpha = 0.76f)
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (showGradientOverlay) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                            }
+                        )
+                        .clickable { onToggleGradientOverlay(!showGradientOverlay) }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Layers,
+                        contentDescription = "Farbverlauf-Overlay umschalten",
+                        tint = if (showGradientOverlay) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            contentColor.copy(alpha = 0.76f)
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Verlauf",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (showGradientOverlay) FontWeight.Bold else FontWeight.Medium,
+                        color = if (showGradientOverlay) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            contentColor.copy(alpha = 0.76f)
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            if (!useRelativeScale) {
+                val bands = fixedScaleBands(mapMetric)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                ) {
+                    bands.forEach { band ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(band.color))
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.weight(0.5f))
+                    bands.forEachIndexed { idx, band ->
+                        if (idx < bands.lastIndex && band.upperExclusive != null) {
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatMapValue(band.upperExclusive, minDecimals = 0),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(0.5f))
+                }
+            } else {
+                val rampColors = relativeMarkerRamp(mapMetric).map { Color(it.second) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Brush.horizontalGradient(rampColors))
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val minTxt = stats?.let { formatMapValue(it.min, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Min"
+                    val meanTxt = stats?.let { "Ø ${formatNum(it.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}" } ?: "Ø"
+                    val maxTxt = stats?.let { formatMapValue(it.max, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Max"
+                    Text(
+                        text = minTxt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.8f),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = meanTxt,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = contentColor.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = maxTxt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.8f),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (showGradientOverlay && stats != null) {
+                val overlayColors = remember(mapMetric) {
+                    val stops = UMWELTZWILLING_RDBU_RAMP.map { Color(it.second) }
+                    if (mapMetric.invertRelativeGradient) stops.reversed() else stops
+                }
+                val devStr = formatNum(stats.maxDeviation, mapMetric.minDecimals)
+                val meanStr = "${formatNum(stats.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}"
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Brush.horizontalGradient(overlayColors))
+                            .border(
+                                width = 0.5.dp,
+                                color = contentColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(3.dp)
+                            )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "-$devStr ${mapMetric.unit}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.72f),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Verlauf · Ø $meanStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.68f),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "+$devStr ${mapMetric.unit}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.72f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun getPlacedWidgetIds(context: Context): IntArray {
@@ -1243,6 +2059,9 @@ private fun OsmMapView(
     initialCenter: GeoPoint,
     stations: List<Sensor>,
     mapMetric: MapMetric,
+    useRelativeScale: Boolean,
+    showGradientOverlay: Boolean,
+    metricStats: MapMetricStats?,
     gpsLocation: GeoPoint?,
     manualLocation: GeoPoint,
     activeManualPoint: GeoPoint,
@@ -1250,20 +2069,24 @@ private fun OsmMapView(
     widgetManualPins: List<WidgetPinInfo>,
     gpsNearestStations: List<Sensor>,
     manualNearestStations: List<Sensor>,
-    onMapReady: (IMapController) -> Unit,
+    onMapReady: (MapView) -> Unit,
     onCenterChanged: (GeoPoint) -> Unit,
     onStationClick: (Sensor) -> Unit,
+    onManualPinClick: () -> Unit,
     onWidgetPinClick: (Int) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnCenterChanged by rememberUpdatedState(onCenterChanged)
     val latestOnStationClick by rememberUpdatedState(onStationClick)
+    val latestOnManualPinClick by rememberUpdatedState(onManualPinClick)
     val latestOnWidgetPinClick by rememberUpdatedState(onWidgetPinClick)
 
+    val gradientOverlay = remember { RelativeGradientOverlay() }
     val linesLayer = remember { FolderOverlay() }
     val stationsLayer = remember { FolderOverlay() }
     val locationsLayer = remember { FolderOverlay() }
+    val doubleTapDragZoomOverlay = remember { DoubleTapDragZoomOverlay(context) }
 
     val density = context.resources.displayMetrics.density
     val blueGpsDotDrawable = remember(density) {
@@ -1289,10 +2112,12 @@ private fun OsmMapView(
             controller.setZoom(14.0)
             controller.setCenter(initialCenter)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            overlays.add(gradientOverlay)
             overlays.add(linesLayer)
             overlays.add(stationsLayer)
             overlays.add(locationsLayer)
-            onMapReady(controller)
+            overlays.add(doubleTapDragZoomOverlay)
+            onMapReady(this)
         }
     }
 
@@ -1322,8 +2147,22 @@ private fun OsmMapView(
         }
     }
 
-    // Layer 2: Station markers (colored & labeled by active MapMetric; stale sensors subtly muted)
-    LaunchedEffect(stations, mapMetric) {
+    // Layer 0: Smooth IDW relative gradient overlay (Umweltzwilling-style diverging heatmap)
+    LaunchedEffect(stations, mapMetric, showGradientOverlay, metricStats) {
+        if (!showGradientOverlay) {
+            gradientOverlay.setData(null)
+            mapView.invalidate()
+            return@LaunchedEffect
+        }
+        val overlayData = withContext(Dispatchers.Default) {
+            buildRelativeGradientOverlayData(stations, mapMetric, metricStats)
+        }
+        gradientOverlay.setData(overlayData)
+        mapView.invalidate()
+    }
+
+    // Layer 2: Station markers (colored by fixed or relative scale & labeled by active MapMetric; stale sensors muted)
+    LaunchedEffect(stations, mapMetric, useRelativeScale, metricStats) {
         stationsLayer.items.clear()
         val nowMs = System.currentTimeMillis()
 
@@ -1334,80 +2173,33 @@ private fun OsmMapView(
             marker.infoWindow = null
             val stale = s.isStale(nowMs)
 
-            val (color, text) = when (mapMetric) {
-                MapMetric.TEMPERATURE -> {
-                    val temp = s.temperature ?: 0.0
-                    val c = when {
-                        temp < 0 -> android.graphics.Color.parseColor("#1565C0")
-                        temp < 5 -> android.graphics.Color.parseColor("#42A5F5")
-                        temp < 10 -> android.graphics.Color.parseColor("#66BB6A")
-                        temp < 15 -> android.graphics.Color.parseColor("#E6B800")
-                        temp < 20 -> android.graphics.Color.parseColor("#FB8C00")
-                        temp < 25 -> android.graphics.Color.parseColor("#EF5350")
-                        else -> android.graphics.Color.parseColor("#C62828")
-                    }
-                    c to (s.temperature?.let { String.format(Locale.GERMANY, "%.0f°", it) } ?: "–")
-                }
-
-                MapMetric.WIND -> {
-                    val w = s.windSpeed
-                    val c = when {
-                        w == null -> android.graphics.Color.parseColor("#78909C")
-                        w < 2.0 -> android.graphics.Color.parseColor("#42A5F5")
-                        w < 5.0 -> android.graphics.Color.parseColor("#26A69A")
-                        w < 8.0 -> android.graphics.Color.parseColor("#FFA726")
-                        w < 12.0 -> android.graphics.Color.parseColor("#EF5350")
-                        else -> android.graphics.Color.parseColor("#B71C1C")
-                    }
-                    c to (w?.let { String.format(Locale.GERMANY, "%.1f", it) } ?: "–")
-                }
-
-                MapMetric.GUST -> {
-                    val g = listOfNotNull(s.gust, s.windGust3s).maxOrNull()
-                    val c = when {
-                        g == null -> android.graphics.Color.parseColor("#78909C")
-                        g < 5.0 -> android.graphics.Color.parseColor("#42A5F5")
-                        g < 10.0 -> android.graphics.Color.parseColor("#26A69A")
-                        g < 15.0 -> android.graphics.Color.parseColor("#FB8C00")
-                        g < 20.0 -> android.graphics.Color.parseColor("#EF5350")
-                        else -> android.graphics.Color.parseColor("#B71C1C")
-                    }
-                    c to (g?.let { String.format(Locale.GERMANY, "%.0f", it) } ?: "–")
-                }
-
-                MapMetric.HUMIDITY -> {
-                    val h = s.humidity
-                    val c = when {
-                        h == null -> android.graphics.Color.parseColor("#78909C")
-                        h < 35 -> android.graphics.Color.parseColor("#FB8C00")
-                        h < 55 -> android.graphics.Color.parseColor("#66BB6A")
-                        h < 75 -> android.graphics.Color.parseColor("#26A69A")
-                        h < 90 -> android.graphics.Color.parseColor("#42A5F5")
-                        else -> android.graphics.Color.parseColor("#1565C0")
-                    }
-                    c to (h?.let { String.format(Locale.GERMANY, "%.0f%%", it) } ?: "–")
-                }
-
-                MapMetric.SOLAR -> {
-                    val sr = s.solarRadiation
-                    val c = when {
-                        sr == null -> android.graphics.Color.parseColor("#78909C")
-                        sr < 50 -> android.graphics.Color.parseColor("#546E7A")
-                        sr < 200 -> android.graphics.Color.parseColor("#26A69A")
-                        sr < 450 -> android.graphics.Color.parseColor("#E6B800")
-                        sr < 700 -> android.graphics.Color.parseColor("#FB8C00")
-                        else -> android.graphics.Color.parseColor("#E53935")
-                    }
-                    c to (sr?.let { String.format(Locale.GERMANY, "%.0f", it) } ?: "–")
-                }
+            val rawValue = mapMetric.extractValue(s)
+            val color = if (useRelativeScale) {
+                relativeColorForMetric(mapMetric, rawValue, metricStats)
+            } else {
+                fixedColorForMetric(mapMetric, rawValue)
             }
+            val text = rawValue?.let {
+                formatMapValue(it, minDecimals = mapMetric.minDecimals, suffix = mapMetric.markerSuffix)
+            } ?: "–"
 
             val finalBgColor = if (stale) android.graphics.Color.parseColor("#8D99A6") else color
+            val radius = 44f
+            val maxTextWidth = (radius - 10f) * 2f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = if (text.length >= 4) 24f else if (text.length == 3) 28f else 32f
+                textSize = when {
+                    text.length <= 2 -> 32f
+                    text.length == 3 -> 28f
+                    text.length == 4 -> 25f
+                    else -> 22f
+                }
                 this.color = android.graphics.Color.WHITE
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.DEFAULT_BOLD
+            }
+            val measuredWidth = paint.measureText(text)
+            if (measuredWidth > maxTextWidth && measuredWidth > 0f) {
+                paint.textSize = (paint.textSize * (maxTextWidth / measuredWidth)).coerceAtLeast(14f)
             }
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = finalBgColor
@@ -1426,7 +2218,6 @@ private fun OsmMapView(
             val textBounds = Rect()
             paint.getTextBounds(text, 0, text.length, textBounds)
 
-            val radius = 40f
             val size = (radius * 2).toInt()
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
@@ -1509,7 +2300,10 @@ private fun OsmMapView(
                 icon = redPinDrawable
                 setAnchor(Marker.ANCHOR_CENTER, 22f / 24f)
                 infoWindow = null
-                setOnMarkerClickListener { _, _ -> false }
+                setOnMarkerClickListener { _, _ ->
+                    latestOnManualPinClick()
+                    true
+                }
             }
             locationsLayer.add(pinMarker)
         }
@@ -2856,7 +3650,8 @@ fun SettingsScreen(
     onOpenInfo: () -> Unit,
     onStationCountChanged: (Int) -> Unit,
     onPickManualLocationOnMap: (widgetId: Int?) -> Unit,
-    onWidgetPinsChanged: () -> Unit = {}
+    onWidgetPinsChanged: () -> Unit = {},
+    onMapVisualSettingsChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -3042,6 +3837,9 @@ fun SettingsScreen(
         )
     }
 
+    val settingsTabs = listOf("Widgets", "Warnungen")
+    val settingsPagerState = rememberPagerState(pageCount = { settingsTabs.size })
+
     Surface(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
@@ -3070,9 +3868,30 @@ fun SettingsScreen(
                 modifier = Modifier
                     .padding(padding)
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 28.dp)
             ) {
+                PrimaryTabRow(selectedTabIndex = settingsPagerState.currentPage) {
+                    settingsTabs.forEachIndexed { index, title ->
+                        Tab(
+                            selected = settingsPagerState.currentPage == index,
+                            onClick = { scope.launch { settingsPagerState.animateScrollToPage(index) } },
+                            text = { Text(title) }
+                        )
+                    }
+                }
+
+                HorizontalPager(
+                    state = settingsPagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) { page ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 28.dp)
+                    ) {
+                        if (page == 0) {
                 // --- LIVE WIDGET PREVIEW ---
                 Text(
                     text = "Live-Vorschau",
@@ -3721,14 +4540,31 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                Spacer(Modifier.height(16.dp))
 
+                OutlinedButton(
+                    onClick = { showResetDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Auf Standardwerte zurücksetzen")
+                }
+                        } else {
                 // --- THRESHOLD ALERTS ---
                 Text(
                     text = "Klima-Warnungen (Benachrichtigungen)",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
                 )
 
                 SettingsToggleItem(
@@ -3862,24 +4698,8 @@ fun SettingsScreen(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                Spacer(Modifier.height(16.dp))
-
-                OutlinedButton(
-                    onClick = { showResetDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Auf Standardwerte zurücksetzen")
+                        }
+                    }
                 }
             }
         }
@@ -3905,6 +4725,7 @@ fun SettingsScreen(
                         maxDistanceKm = KlimaStore.maxStationDistanceKm(context)
                         excludeStale = KlimaStore.isExcludeStaleSensors(context)
                         updateIntervalMin = KlimaStore.updateIntervalMinutes(context)
+                        onMapVisualSettingsChanged()
                         alertsEnabled = KlimaStore.isAlertsEnabled(context)
                         alertHeatEnabled = KlimaStore.isAlertHeatEnabled(context)
                         alertHeatC = KlimaStore.alertHeatThresholdC(context)
