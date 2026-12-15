@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <!-- Widget rounded surface -->
+    <path
+        android:fillColor="#F4F6FA"
+        android:strokeColor="#D4DCE8"
+        android:strokeWidth="1.5"
+        android:pathData="M16,1 L304,1 Q319,1 319,16 L319,144 Q319,159 304,159 L16,159 Q1,159 1,144 L1,16 Q1,1 16,1 Z" />
+
+    <!-- Red connecting spokes -->
+    <path
+        android:strokeColor="#C8E53935"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M160,64 L62,38 M160,64 L62,92 M160,64 L258,64" />
+
+    <!-- Left Top Station Card -->
+    <path
+        android:fillColor="#E5ECF5"
+        android:strokeColor="#C5D0E0"
+        android:strokeWidth="1"
+        android:pathData="M20,14 L106,14 Q114,14 114,22 L114,52 Q114,60 106,60 L20,60 Q12,60 12,52 L12,22 Q12,14 20,14 Z" />
+    <path android:fillColor="#FB8C00" android:pathData="M16,20 L20,20 L20,54 L16,54 Z" />
+    <path android:fillColor="#2A3441" android:pathData="M26,24 L82,24 L82,29 L26,29 Z" />
+    <path android:fillColor="#FB8C00" android:pathData="M26,35 L62,35 L62,43 L26,43 Z" />
+    <path android:fillColor="#677487" android:pathData="M26,47 L92,47 L92,51 L26,51 Z" />
+
+    <!-- Left Bottom Station Card -->
+    <path
+        android:fillColor="#E5ECF5"
+        android:strokeColor="#C5D0E0"
+        android:strokeWidth="1"
+        android:pathData="M20,68 L106,68 Q114,68 114,76 L114,106 Q114,114 106,114 L20,114 Q12,114 12,106 L12,76 Q12,68 20,68 Z" />
+    <path android:fillColor="#EF5350" android:pathData="M16,74 L20,74 L20,108 L16,108 Z" />
+    <path android:fillColor="#2A3441" android:pathData="M26,78 L76,78 L76,83 L26,83 Z" />
+    <path android:fillColor="#EF5350" android:pathData="M26,89 L64,89 L64,97 L26,97 Z" />
+    <path android:fillColor="#677487" android:pathData="M26,101 L88,101 L88,105 L26,105 Z" />
+
+    <!-- Right Station Card -->
+    <path
+        android:fillColor="#E5ECF5"
+        android:strokeColor="#C5D0E0"
+        android:strokeWidth="1"
+        android:pathData="M214,41 L300,41 Q308,41 308,49 L308,79 Q308,87 300,87 L214,87 Q206,87 206,79 L206,49 Q206,41 214,41 Z" />
+    <path android:fillColor="#66BB6A" android:pathData="M210,47 L214,47 L214,81 L210,81 Z" />
+    <path android:fillColor="#2A3441" android:pathData="M220,51 L276,51 L276,56 L220,56 Z" />
+    <path android:fillColor="#66BB6A" android:pathData="M220,62 L256,62 L256,70 L220,70 Z" />
+    <path android:fillColor="#677487" android:pathData="M220,74 L286,74 L286,78 L220,78 Z" />
+
+    <!-- Central Average Hub Halo + Circle -->
+    <path
+        android:fillColor="#26FB8C00"
+        android:pathData="M160,24 A40,40 0 1,1 160,104 A40,40 0 1,1 160,24 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FB8C00"
+        android:strokeWidth="3.5"
+        android:pathData="M160,28 A36,36 0 1,1 160,100 A36,36 0 1,1 160,28 Z" />
+    <!-- Hub stylized Ø label + temperature bar -->
+    <path android:fillColor="#677487" android:pathData="M142,46 L178,46 L178,51 L142,51 Z" />
+    <path android:fillColor="#1F2937" android:pathData="M138,57 L182,57 L182,69 L138,69 Z" />
+    <path android:fillColor="#677487" android:pathData="M144,75 L176,75 L176,80 L144,80 Z" />
+
+    <!-- Footer Bar: GPS Toggle pill on left, Refresh + Stand + Settings on right -->
+    <path
+        android:fillColor="#DCE7F9"
+        android:pathData="M24,126 L84,126 Q96,126 96,138 Q96,150 84,150 L24,150 Q12,150 12,138 Q12,126 24,126 Z" />
+    <path android:fillColor="#1A4B8C" android:pathData="M26,135 L82,135 L82,141 L26,141 Z" />
+    <!-- Refresh dot, Stand bar, Settings dot -->
+    <path android:fillColor="#1E64C8" android:pathData="M214,132 A6,6 0 1,1 214,144 A6,6 0 1,1 214,132 Z" />
+    <path android:fillColor="#7B8794" android:pathData="M226,135 L278,135 L278,141 L226,141 Z" />
+    <path android:fillColor="#7B8794" android:pathData="M298,132 A6,6 0 1,1 298,144 A6,6 0 1,1 298,132 Z" />
+</vector>

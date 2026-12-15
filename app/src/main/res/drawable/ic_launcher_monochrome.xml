@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Central lamppost mast -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M50,21 L57.5,21 L59,87 L51.5,87 Z" />
+    <!-- Cup anemometer (top-left) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M43,32 L45.5,32 L45.5,45 L43,45 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M43.5,44 L46,43 L52.5,55 L50,56 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M38.5,34 A4,4 0 1,1 38.5,42 A4,4 0 1,1 38.5,34 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M48.2,31.5 A3.8,3.8 0 1,1 48.2,39.1 A3.8,3.8 0 1,1 48.2,31.5 Z" />
+    <!-- Radiation shield slats (mid-left) + bracket -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M28.5,50 C28.5,47.5 40.5,47.5 40.5,50 L40.5,52.3 L28.5,52.3 Z
+                          M28,54 L41,54 L41,56.3 L28,56.3 Z
+                          M28,58 L41,58 L41,60.3 L28,60.3 Z
+                          M28,62 L41,62 L41,64.3 L28,64.3 Z
+                          M28.5,66 L40.5,66 C40.5,68.5 28.5,68.5 28.5,66 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M36,67.2 L52,69.2 L52,72 L36,70 Z" />
+    <!-- Sensor telemetry box (mid-right) + bracket -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M57.5,53 L65,54.5 L65,57.5 L57.5,56 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M64,54 L78,56.8 L75.6,69.5 L61.6,66.7 Z" />
+    <!-- Signal arcs above telemetry box -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M71.5,49.5 A6.5,6.5 0 0,1 77.5,54.5"
+        android:strokeWidth="2.1"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M73.5,45.5 A10.5,10.5 0 0,1 81.8,53.5"
+        android:strokeWidth="2.1"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round" />
+    <!-- Minimal Aachener Dom spire & dome silhouette (bottom-right) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M64.5,79 L64.5,74.5 L68.5,71.5 L72.5,74.5 L72.5,79 Z
+                          M74,79 L74,72.5 L76.2,65.5 L78.4,72.5 L78.4,79 Z" />
+</vector>
