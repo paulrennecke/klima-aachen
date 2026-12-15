@@ -18,7 +18,7 @@ Push-Location $repoRoot
 try {
     $status = git status --porcelain
     if ($status) {
-        Write-Error "Arbeitsverzeichnis ist nicht sauber. Bitte erst alle Änderungen committen oder stashen."
+        Write-Error "Arbeitsverzeichnis ist nicht sauber. Bitte erst alle Aenderungen committen oder stashen."
     }
 
     $tag = "v$Version"
@@ -51,7 +51,7 @@ try {
 
     Write-Host ""
     Write-Host "Fertig! Tag '$tag' wurde gepusht." -ForegroundColor Green
-    Write-Host "GitHub Actions baut jetzt automatisch die signierte APK und veröffentlicht das $releaseType:"
+    Write-Host "GitHub Actions baut jetzt automatisch die signierte APK und veroeffentlicht das ${releaseType}:"
     Write-Host "  https://github.com/paulrennecke/klima-aachen/actions" -ForegroundColor Yellow
 } finally {
     Pop-Location
