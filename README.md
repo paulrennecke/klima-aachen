@@ -4,6 +4,16 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 
 > **Hinweis:** Dies ist ein privates Open-Source-Projekt und **kein offizielles Angebot der Stadt Aachen**. Alle Messwerte stammen aus den öffentlich zugänglichen Open-Data-Schnittstellen der Stadt Aachen – vielen Dank an die Stadt Aachen für die Bereitstellung dieser offenen Daten!
 
+## Download & Installation
+
+Die jeweils **neueste Version (Android-APK)** findest du immer direkt hier:
+
+👉 **[Neuestes Release herunterladen](https://github.com/paulrennecke/klima-aachen/releases/latest)**
+
+1. Auf der Release-Seite unter **Assets** die `.apk`-Datei herunterladen und auf dem Android-Smartphone öffnen.
+2. Falls Android nachfragt, einmalig „Aus dieser Quelle installieren“ erlauben.
+3. Künftige Updates erkennt die App automatisch beim Start (oder über den Update-Button oben rechts in den Einstellungen) und installiert sie direkt aus der App.
+
 ## Funktionen
 
 - **Interaktive Live-Karte (OpenStreetMap / osmdroid)**
@@ -38,9 +48,12 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 ```bash
 # Debug-APK bauen
 ./gradlew :app:assembleDebug
+
+# Signierte Release-APK bauen (erfordert lokale keystore.properties)
+./gradlew :app:assembleRelease
 ```
 
-Die gebaute APK liegt anschließend unter `app/build/outputs/apk/debug/app-debug.apk`.
+Die gebauten APKs liegen anschließend unter `app/build/outputs/apk/debug/` bzw. `app/build/outputs/apk/release/`.
 
 ## Lizenz
 
