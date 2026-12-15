@@ -1,4 +1,4 @@
-package de.aachen.klima
+package de.paulrennecke.klimaaachen
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -163,11 +164,11 @@ import kotlin.math.tan
 class MainActivity : ComponentActivity() {
 
     companion object {
-        const val ACTION_OPEN_STATION = "de.aachen.klima.OPEN_STATION"
+        const val ACTION_OPEN_STATION = "de.paulrennecke.klimaaachen.OPEN_STATION"
         const val EXTRA_STATION_NAME = "station_name"
-        const val ACTION_OPEN_LOCATION = "de.aachen.klima.OPEN_LOCATION"
+        const val ACTION_OPEN_LOCATION = "de.paulrennecke.klimaaachen.OPEN_LOCATION"
         const val EXTRA_USE_MANUAL = "use_manual"
-        const val ACTION_OPEN_SETTINGS = "de.aachen.klima.OPEN_SETTINGS"
+        const val ACTION_OPEN_SETTINGS = "de.paulrennecke.klimaaachen.OPEN_SETTINGS"
         const val EXTRA_WIDGET_ID = "widget_id"
     }
 
@@ -863,6 +864,34 @@ class MainActivity : ComponentActivity() {
                                     contentDescription = "Stationsliste & Suche"
                                 )
                             }
+                        }
+
+                        // Compact OpenStreetMap attribution (ODbL)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 4.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                                .clickable {
+                                    runCatching {
+                                        startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                "https://www.openstreetmap.org/copyright".toUri()
+                                            )
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "© OpenStreetMap",
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                maxLines = 1
+                            )
                         }
 
                         // Centered movable pin & manual-location banner while positioning pin (global or per-widget)
@@ -4874,7 +4903,7 @@ fun InfoScreen(onBack: () -> Unit) {
                                 description = "Interaktives Karten- und Datenportal des Aachener Umweltzwillings.",
                                 urlLabel = "umweltzwilling.aachen · Portal",
                                 onClick = {
-                                    openExternalUrl("https://umweltzwilling.aachen.staging.udp.regioit.de/portal/")
+                                    openExternalUrl("https://umweltzwilling.aachen.udp.regioit.de/portal/")
                                 }
                             )
 
@@ -4897,6 +4926,16 @@ fun InfoScreen(onBack: () -> Unit) {
                                     openExternalUrl("https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/umgang-mit-starker-hitze/")
                                 }
                             )
+
+                            ExternalLinkCard(
+                                icon = Icons.Default.Public,
+                                title = "Kartendaten: OpenStreetMap",
+                                description = "Die Hintergrundkarte basiert auf Daten von © OpenStreetMap-Mitwirkenden (ODbL).",
+                                urlLabel = "openstreetmap.org/copyright",
+                                onClick = {
+                                    openExternalUrl("https://www.openstreetmap.org/copyright")
+                                }
+                            )
                         } else {
                             InfoSectionCard(
                                 icon = Icons.Default.Widgets,
@@ -4906,12 +4945,17 @@ fun InfoScreen(onBack: () -> Unit) {
                             InfoSectionCard(
                                 icon = Icons.Default.Tune,
                                 title = "Stationen, Mittelwert & Messwerte anpassen",
-                                body = "In den Einstellungen legst du fest, wie viele nächste Stationen (1–5) geladen und verbunden werden, ob der zentrale Mittelwert im Widget berechnet wird und welche Messwerte (Temperatur, Luftfeuchtigkeit, Windgeschwindigkeit, Böen, Luftdruck, Sonneneinstrahlung oder Entfernung) angezeigt werden sollen."
+                                body = "In den Einstellungen (Tab „Widgets“) legst du global oder pro Widget fest, wie viele nächste Stationen (1–5) geladen und verbunden werden, ob der zentrale Mittelwert im Widget berechnet wird und welche Messwerte (Temperatur, Luftfeuchtigkeit, Windgeschwindigkeit, Böen, Luftdruck, Sonneneinstrahlung oder Entfernung) angezeigt werden sollen."
                             )
                             InfoSectionCard(
                                 icon = Icons.Default.LocationOn,
-                                title = "GPS-Position & manueller Standort-Pin",
-                                body = "Der blaue Punkt auf der Karte zeigt deine aktuelle GPS-Position, der rote Pin deinen manuell gesetzten Standort. Dünne rote Linien verbinden beide Punkte mit den jeweils nächsten Stationen. Mit dem Pin-Button unten rechts springst du zum manuellen Pin und kannst ihn verschieben. Optional wechselt das Widget automatisch zum manuellen Pin, wenn kein GPS-Signal vorliegt oder die nächste Station weiter als die gewählte Distanz entfernt ist."
+                                title = "GPS-Position, Standard-Pin & Widget-Pins",
+                                body = "Der blaue Punkt auf der Karte zeigt deine aktuelle GPS-Position (blaue Linien), der rote Pin den manuellen Standard-Standort (rote Linien) und lila nummerierte Pins eigene Standorte einzelner Widgets (lila Linien). Tippe einen Pin oder die Buttons unten rechts an, um direkt heranzuzoomen und den Standort zu verschieben – eigene Widget-Standorte lassen sich dort auch wieder entfernen (zurück auf Standard)."
+                            )
+                            InfoSectionCard(
+                                icon = Icons.Default.Layers,
+                                title = "Farbskala, Farbverlauf & Einhand-Zoom",
+                                body = "Über den Ebenen-Button unter den Einstellungen wechselst du zwischen fester und relativer Farbskala und blendest bei Bedarf das relative Farbverlauf-Overlay (Abweichungen vom Stadtschnitt) ein. Mit Doppeltippen, gedrückt halten und hoch-/runterziehen zoomst du bequem mit einem Finger."
                             )
                             InfoSectionCard(
                                 icon = Icons.Default.PushPin,

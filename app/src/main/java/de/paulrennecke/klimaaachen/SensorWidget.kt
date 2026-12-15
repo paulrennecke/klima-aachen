@@ -1,4 +1,4 @@
-package de.aachen.klima
+package de.paulrennecke.klimaaachen
 
 import android.content.Context
 import android.content.Intent

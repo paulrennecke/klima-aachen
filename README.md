@@ -1,0 +1,47 @@
+# Klima Aachen
+
+Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der Stadt Aachen.
+
+> **Hinweis:** Dies ist ein privates Open-Source-Projekt und **kein offizielles Angebot der Stadt Aachen**. Alle Messwerte stammen aus den öffentlich zugänglichen Open-Data-Schnittstellen der Stadt Aachen – vielen Dank an die Stadt Aachen für die Bereitstellung dieser offenen Daten!
+
+## Funktionen
+
+- **Interaktive Live-Karte (OpenStreetMap / osmdroid)**
+  - Anzeige aller aktiven Klimastationen im Stadtgebiet Aachen mit vollen Nachkommastellen für **Temperatur**, **Wind**, **Böen**, **Luftfeuchtigkeit** und **Sonneneinstrahlung**.
+  - **Feste & relative Farbskala** inkl. kompakter Skala-Legende (ein- und ausklappbar über den Ebenen-Button unter den Einstellungen).
+  - **Relatives Farbverlauf-Overlay:** Lokal per IDW interpolierte Heatmap der aktuellen Abweichungen vom Aachener Stadtschnitt (angelehnt an den Umweltzwilling Aachen) für alle fünf Metriken.
+  - **Standorte & Verbindungen:** Blauer GPS-Punkt (blaue Linien), roter manueller Standard-Pin (rote Linien) und lila nummerierte Einzel-Pins für individuelle Widgets (lila Linien) – alle direkt auf der Karte antipp- und verschiebbar.
+  - **Einhand-Zoom** wie in Google Maps (Doppeltippen, gedrückt halten und hoch-/runterziehen).
+- **Stationsdetails & Verlaufsdiagramme**
+  - Alle aktuellen Sensorwerte (inkl. Stadtschnitt-Vergleich, Windrichtung, 3s-Böen, Luftdruck und Solarstrahlung).
+  - Interaktive **24-Stunden-** und **30-Tage-Verläufe** sowie Favoriten-Pin für das Widget.
+- **Konfigurierbare Homescreen-Widgets (Jetpack Glance)**
+  - Mehrere Widgets unabhängig konfigurierbar (eigener Standort-Pin, Stationsanzahl 1–5, Mittelwert, Trendpfeile, Messwerte, Schriftgröße, Transparenz und Überlauf-Verhalten).
+  - Live-Vorschau direkt in den Einstellungen (Tab **Widgets**).
+- **Schwellenwert-Warnungen**
+  - Optionale Benachrichtigungen bei Hitze, Frost oder starken Windböen (Tab **Warnungen**).
+
+## Datenquellen & Danksagung
+
+- **Klimadaten:** [Offene Daten Aachen](https://offenedaten.aachen.de/) / [Klimamessnetz der Stadt Aachen](https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/) (WFS-Geodienst über `geoportal.aachen.udp.regioit.de`)
+- **Weitere Portale der Stadt Aachen:** [Umweltzwilling Aachen](https://umweltzwilling.aachen.udp.regioit.de/portal/) · [Öffentliches Grafana-Dashboard](https://grafana.aachen.udp.regioit.de/public-dashboards/81d1ec92d3514238a9fe24069b462c96)
+- **Kartendaten:** © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright) (ODbL)
+
+## Entwicklung & Build
+
+- **Min SDK:** Android 8.0 (API 26) · **Target / Compile SDK:** API 34
+- **Stack:** Kotlin, Jetpack Compose (Material 3), Jetpack Glance, WorkManager, osmdroid, Vico
+- **Package / Application ID:** `de.paulrennecke.klimaaachen`
+
+```bash
+# Debug-APK bauen
+./gradlew :app:assembleDebug
+```
+
+Die gebaute APK liegt anschließend unter `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Lizenz
+
+Dieses Projekt steht unter der **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** Lizenz – siehe [LICENSE](LICENSE).
+
+Der Quellcode darf unter Angabe der Quelle (`Paul Rennecke` / Link zu diesem Repository) genutzt, verändert und weitergegeben werden, **sofern keine kommerzielle Nutzung erfolgt**.

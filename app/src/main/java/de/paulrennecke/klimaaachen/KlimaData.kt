@@ -1,4 +1,4 @@
-package de.aachen.klima
+package de.paulrennecke.klimaaachen
 
 import android.annotation.SuppressLint
 import android.app.NotificationChannel

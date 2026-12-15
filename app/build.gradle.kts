@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "de.aachen.klima"
+    namespace = "de.paulrennecke.klimaaachen"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "de.aachen.klima"
+        applicationId = "de.paulrennecke.klimaaachen"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
