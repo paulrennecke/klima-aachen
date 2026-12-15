@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -54,11 +56,64 @@ jobs:
         run: |
           ls -lh app/build/outputs/apk/release/klima-aachen.apk
 
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG"].strip()
+          notes = ""
+          changelog = Path("CHANGELOG.md")
+          if changelog.exists():
+              lines = changelog.read_text(encoding="utf-8").splitlines()
+              collecting = False
+              collected = []
+              for line in lines:
+                  if line.strip() == f"## {tag}":
+                      collecting = True
+                      continue
+                  if collecting and line.startswith("## "):
+                      break
+                  if collecting:
+                      collected.append(line)
+              notes = "\n".join(collected).strip()
+
+          if not notes:
+              all_tags = subprocess.check_output(
+                  ["git", "tag", "--sort=-version:refname"], text=True
+              ).splitlines()
+              is_prerelease = "-" in tag
+              prev_tag = None
+              for t in all_tags:
+                  if t == tag:
+                      continue
+                  if not is_prerelease and not re.match(r"^v\d+\.\d+\.\d+$", t):
+                      continue
+                  prev_tag = t
+                  break
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              commits = subprocess.check_output(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:%s"],
+                  text=True
+              ).splitlines()
+              filtered = [c for c in commits if not c.startswith("Release v")]
+              bullets = [f"- {c}" for c in (filtered or commits)]
+              notes = "\n".join(bullets)
+
+          Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
+          print(notes)
+          PY
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: Klima Aachen ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release_notes.md
+          generate_release_notes: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: app/build/outputs/apk/release/klima-aachen.apk
