@@ -19,8 +19,8 @@ Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterlade
 
 - **Interaktive Live-Karte (OpenStreetMap / osmdroid)**
   - Anzeige aller aktiven Klimastationen im Stadtgebiet Aachen mit vollen Nachkommastellen für **Temperatur**, **Wind**, **Böen**, **Luftfeuchtigkeit** und **Sonneneinstrahlung** – inkl. **Windrichtungs-Pfeilen** im Wind-/Böen-Modus.
-  - **Automatischer Dark-Mode-Kartenstil** bei aktivem System-Dark-Mode (farbtonerhaltend).
-  - **Feste & relative Farbskala** inkl. kompakter Skala-Legende (ein- und ausklappbar über den Ebenen-Button unter den Einstellungen).
+  - **Heller und dunkler Kartenstil** passend zum Systemdesign. Eine manuelle Auswahl in den Einstellungen hat Vorrang.
+  - **Feste & relative Farbskala** inkl. kompakter Skala-Legende (ein- und ausklappbar über den Ebenen-Button rechts auf der Karte).
   - **Relatives Farbverlauf-Overlay:** Lokal per IDW interpolierte Heatmap der aktuellen Abweichungen vom Aachener Stadtschnitt (angelehnt an den Umweltzwilling Aachen) für alle fünf Metriken.
   - **Standorte & Verbindungen:** Blauer GPS-Punkt (blaue Linien), roter manueller Standard-Pin (rote Linien) und lila nummerierte Einzel-Pins für individuelle Widgets (lila Linien) – alle direkt auf der Karte antipp- und verschiebbar.
   - **Auto-Refresh & Stand-Anzeige** direkt auf der Karte sowie **Einhand-Zoom** wie in Google Maps (Doppeltippen, gedrückt halten und hoch-/runterziehen).
@@ -43,8 +43,8 @@ Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterlade
 
 ## Entwicklung & Build
 
-- **Min SDK:** Android 8.0 (API 26) · **Target / Compile SDK:** API 34
-- **Stack:** Kotlin, Jetpack Compose (Material 3), Jetpack Glance, WorkManager, osmdroid
+- **Min SDK:** Android 8.0 (API 26) · **Target SDK:** API 34 · **Compile SDK:** API 37
+- **Stack:** Kotlin, Jetpack Compose (Material 3 Expressive), Jetpack Glance, WorkManager, osmdroid
 - **Package / Application ID:** `de.paulrennecke.klimaaachen`
 
 ```bash

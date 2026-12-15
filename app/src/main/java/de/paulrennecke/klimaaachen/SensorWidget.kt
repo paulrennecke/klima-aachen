@@ -159,7 +159,6 @@ class SensorWidget : GlanceAppWidget() {
         }
         val palette = GraphicPalette(
             cardFill = withAlpha(rawCardFill, cardAlpha),
-            cardStroke = withAlpha(GlanceTheme.colors.outline.getColor(context).toArgb(), 95),
             hubFill = withAlpha(rawHubFill, cardAlpha),
             textPrimary = GlanceTheme.colors.onSurface.getColor(context).toArgb(),
             textSecondary = GlanceTheme.colors.onSurfaceVariant.getColor(context).toArgb(),
@@ -177,7 +176,7 @@ class SensorWidget : GlanceAppWidget() {
         Column(
             modifier = GlanceModifier.fillMaxSize()
                 .background(widgetBgComposeColor)
-                .cornerRadius(16.dp)
+                .cornerRadius(24.dp)
                 .padding(10.dp),
         ) {
             if (displayState.error != null) {
@@ -457,9 +456,9 @@ class SensorWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val locText = when {
-                    displayState.effectiveManual && displayState.isAutoFallback -> "📍 Auto-Pin"
-                    displayState.effectiveManual -> "📍 Manuell"
-                    else -> "🛰 GPS"
+                    displayState.effectiveManual && displayState.isAutoFallback -> "Auto-Pin"
+                    displayState.effectiveManual -> "Manuell"
+                    else -> "GPS"
                 }
 
                 Box(
@@ -577,7 +576,6 @@ private data class WidgetStationSlot(
 
 private data class GraphicPalette(
     val cardFill: Int,
-    val cardStroke: Int,
     val hubFill: Int,
     val textPrimary: Int,
     val textSecondary: Int,
@@ -895,38 +893,17 @@ private fun drawStationCard(
     val wDp = rect.width() / unitPx
     val isStale = station.isStale()
 
-    val cornerR = dp(10f)
+    val cornerR = dp(14f)
     val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.cardFill
         style = Paint.Style.FILL
     }
-    val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = palette.cardStroke
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
-    }
-
     canvas.drawRoundRect(rect, cornerR, cornerR, cardBgPaint)
-    canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
-
-    // Left temperature color bar (muted gray when sensor is stale > 2h)
-    val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isStale) withAlpha(palette.textSecondary, 140) else temperatureColor(station.temperature)
-        style = Paint.Style.FILL
-    }
-    val barInset = dp((hDp * 0.11f).coerceIn(4f, 12f)).coerceAtMost(rect.height() * 0.18f)
-    val barWidthPx = dp((hDp * 0.042f).coerceIn(3.2f, 5.5f))
-    val barRect = RectF(
-        rect.left + dp(4.5f),
-        rect.top + barInset,
-        rect.left + dp(4.5f) + barWidthPx,
-        rect.bottom - barInset
-    )
-    canvas.drawRoundRect(barRect, dp(2.2f), dp(2.2f), accentBarPaint)
 
     val padVertDp = (hDp * 0.075f).coerceIn(3f, 10f)
-    val contentLeft = barRect.right + dp((wDp * 0.032f).coerceIn(4f, 8.5f))
-    val contentRight = rect.right - dp((wDp * 0.035f).coerceIn(6f, 11f))
+    val horizontalPadding = dp((wDp * 0.08f).coerceIn(7f, 12f))
+    val contentLeft = rect.left + horizontalPadding
+    val contentRight = rect.right - horizontalPadding
     val contentWidth = (contentRight - contentLeft).coerceAtLeast(dp(20f))
 
     // Uniform station name font size derived strictly from card dimensions + user text scale
@@ -970,11 +947,7 @@ private fun drawStationCard(
         textSize = dp(fixedPinDp)
     }
     val primaryValPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = when {
-            isStale -> palette.textSecondary
-            primaryMetric == WidgetMetric.TEMPERATURE -> temperatureColor(station.temperature)
-            else -> palette.textPrimary
-        }
+        color = if (isStale) palette.textSecondary else palette.textPrimary
         typeface = Typeface.DEFAULT_BOLD
     }
     val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -988,7 +961,9 @@ private fun drawStationCard(
     val nameSizePx = namePaint.textSize
     val pinSizePx = pinPaint.textSize
     val pinReservedW = if (badgeText.isNotEmpty()) pinPaint.measureText(badgeText) + dp(2.5f) else 0f
-    val nameMaxW = (contentWidth - pinReservedW).coerceAtLeast(dp(12f))
+    val dotRadius = nameSizePx * 0.32f
+    val nameOffset = 2f * dotRadius + dp(3f)
+    val nameMaxW = (contentWidth - pinReservedW - nameOffset).coerceAtLeast(dp(12f))
     val displayStationName = TextUtils.ellipsize(
         station.name,
         namePaint,
@@ -1133,7 +1108,11 @@ private fun drawStationCard(
     if (badgeText.isNotEmpty()) {
         canvas.drawText(badgeText, contentRight, titleBaseline, pinPaint)
     }
-    canvas.drawText(displayStationName, contentLeft, titleBaseline, namePaint)
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isStale) palette.textSecondary else temperatureColor(station.temperature)
+    }
+    canvas.drawCircle(contentLeft + dotRadius, stackTopY + nameLineH / 2f, dotRadius, dotPaint)
+    canvas.drawText(displayStationName, contentLeft + nameOffset, titleBaseline, namePaint)
 
     val startY = stackTopY + nameLineH + plan.titleGapPx
     val primaryBaseline = startY - primaryValPaint.ascent()
@@ -1307,7 +1286,7 @@ private fun renderAverageBannerBitmap(
         typeface = Typeface.DEFAULT_BOLD
     }
     val primaryPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (primaryMetric == WidgetMetric.TEMPERATURE) accentColor else palette.textPrimary
+        color = palette.textPrimary
         textSize = dp(16f * textScale)
         typeface = Typeface.DEFAULT_BOLD
     }
@@ -1529,7 +1508,7 @@ private fun renderAverageGraphicBitmap(
     val canvas = Canvas(bmp)
 
     val dp: (Float) -> Float = { v -> v * scale }
-    val spokeColor = if (palette.isDark) Color.parseColor("#B8EF5350") else Color.parseColor("#A8E53935")
+    val spokeColor = withAlpha(palette.textSecondary, 150)
 
     val avgStations = slots.filter { it.includedInAverage }.map { it.station }
     val avgTemp = avgStations.mapNotNull { it.temperature }.takeIf { it.isNotEmpty() }?.average()
@@ -1620,7 +1599,7 @@ private fun renderAverageGraphicBitmap(
     }
     val clipOutPath = Path().apply {
         addCircle(hubCx, hubCy, hubR, Path.Direction.CW)
-        val cardCornerR = dp(10f)
+        val cardCornerR = dp(14f)
         layout.cardRectsDp.forEach { rDp ->
             addRoundRect(
                 RectF(dp(rDp.left), dp(rDp.top), dp(rDp.right), dp(rDp.bottom)),
@@ -1730,7 +1709,6 @@ internal fun renderWidgetLivePreviewBitmap(
     heightDp: Float,
     surfaceColor: Int,
     surfaceVariantColor: Int,
-    outlineColor: Int,
     onSurfaceColor: Int,
     onSurfaceVariantColor: Int,
     isDark: Boolean
@@ -1742,13 +1720,13 @@ internal fun renderWidgetLivePreviewBitmap(
     }
     val palette = GraphicPalette(
         cardFill = withAlpha(surfaceVariantColor, cardAlpha),
-        cardStroke = withAlpha(outlineColor, 95),
         hubFill = withAlpha(surfaceColor, cardAlpha),
         textPrimary = onSurfaceColor,
         textSecondary = onSurfaceVariantColor,
         isDark = isDark
     )
-    val previewSize = DpSize(widthDp.dp, (heightDp + 44f).dp)
+    // computeAverageGraphicLayout subtracts outer padding and the footer.
+    val previewSize = DpSize((widthDp + 20f).dp, (heightDp + 54f).dp)
     if (displayState.showAverage && displayState.nearestStations.isNotEmpty()) {
         val slots = (displayState.nearestStations.map { WidgetStationSlot(it, true) } +
             displayState.extraPinned.map { WidgetStationSlot(it, false) }).take(8)

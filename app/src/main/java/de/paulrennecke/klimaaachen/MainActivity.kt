@@ -34,13 +34,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,9 +44,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +57,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
@@ -72,7 +67,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -109,10 +103,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -269,7 +262,7 @@ class MainActivity : ComponentActivity() {
                 var mapRelativeScale by remember { mutableStateOf(KlimaStore.isMapRelativeScale(this@MainActivity)) }
                 var mapGradientOverlay by remember { mutableStateOf(KlimaStore.isMapGradientOverlayEnabled(this@MainActivity)) }
                 var darkMapEnabled by remember { mutableStateOf(KlimaStore.isDarkMapEnabled(this@MainActivity)) }
-                var showMapScaleCard by remember { mutableStateOf(false) }
+                var showMapLegend by remember { mutableStateOf(false) }
                 var mapViewRef by remember { mutableStateOf<MapView?>(null) }
                 var mapController by remember { mutableStateOf<IMapController?>(null) }
 
@@ -435,7 +428,7 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(launchedNormally && !hasPlacedWidget && !alreadyPrompted)
                 }
 
-                BackHandler(enabled = showSettings || showInfo || isEditingLocation) {
+                BackHandler(enabled = showSettings || showInfo || isEditingLocation || showMapLegend) {
                     if (showInfo) {
                         showInfo = false
                     } else if (isEditingLocation) {
@@ -447,8 +440,10 @@ class MainActivity : ComponentActivity() {
                             showSettings = true
                             returnToSettingsAfterEdit = false
                         }
-                    } else {
+                    } else if (showSettings) {
                         showSettings = false
+                    } else {
+                        showMapLegend = false
                     }
                 }
 
@@ -622,68 +617,13 @@ class MainActivity : ComponentActivity() {
                     KlimaStore.temperatureTrends(this@MainActivity, stations)
                 }
 
-                val mapButtonContainer = MaterialTheme.colorScheme.surfaceContainerHigh
-                val mapButtonContent = MaterialTheme.colorScheme.onSurface
-
                 val mapMetricStats = remember(stations, mapMetric) {
                     computeMapMetricStats(stations, mapMetric)
                 }
 
-                Scaffold(
-                    floatingActionButton = {
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            FloatingActionButton(
-                                onClick = {
-                                    startEditingPin(targetWidgetId = null, returnToSettings = false)
-                                },
-                                containerColor = if (isEditingLocation) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    mapButtonContainer
-                                },
-                                contentColor = if (isEditingLocation) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    mapButtonContent
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.LocationOn,
-                                    contentDescription = "Zum manuellen Standort-Pin springen und verschieben"
-                                )
-                            }
-
-                            FloatingActionButton(
-                                onClick = {
-                                    if (hasLocationPermission()) {
-                                        gpsLocation?.let { pt ->
-                                            if (isEditingLocation) editingLocation = pt
-                                            focusMapOn(pt, minZoom = 15.5, durationMs = 280L)
-                                        }
-                                        requestCurrentGpsLocation { pt ->
-                                            updateGpsLocation(pt, animate = true)
-                                        }
-                                    } else {
-                                        permissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                                Manifest.permission.ACCESS_COARSE_LOCATION
-                                            )
-                                        )
-                                    }
-                                },
-                                containerColor = mapButtonContainer,
-                                contentColor = mapButtonContent
-                            ) {
-                                Icon(Icons.Default.GpsFixed, contentDescription = "Meine Position")
-                            }
-                        }
-                    }
-                ) { padding ->
-                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                Scaffold { padding ->
+                    BoxWithConstraints(modifier = Modifier.padding(padding).fillMaxSize()) {
+                        val shortWindow = maxHeight < 500.dp
                         OsmMapView(
                             initialCenter = initialMapCenter,
                             stations = stations,
@@ -720,230 +660,62 @@ class MainActivity : ComponentActivity() {
                             }
                         )
 
-                        // Top-left Info button, Top-center Metric Filter chips & Top-right Settings button
+                        MapLocationToolbar(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 32.dp),
+                            editing = isEditingLocation,
+                            showLegend = showMapLegend,
+                            onLegendChange = { showMapLegend = it },
+                            onPin = { startEditingPin(targetWidgetId = null, returnToSettings = false) },
+                            onLocate = {
+                                if (hasLocationPermission()) {
+                                    gpsLocation?.let { pt ->
+                                        if (isEditingLocation) editingLocation = pt
+                                        focusMapOn(pt, minZoom = 15.5, durationMs = 280L)
+                                    }
+                                    requestCurrentGpsLocation { pt ->
+                                        updateGpsLocation(pt, animate = true)
+                                    }
+                                } else {
+                                    permissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            }
+                        )
+
                         if (!isEditingLocation) {
-                            FloatingActionButton(
-                                onClick = { showInfo = true },
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(16.dp)
-                                    .size(48.dp),
-                                containerColor = mapButtonContainer,
-                                contentColor = mapButtonContent
+                            StationActions(
+                                modifier = Modifier.align(Alignment.BottomStart)
+                                    .padding(start = 16.dp, end = 88.dp, bottom = 44.dp),
+                                lastRefreshMs = lastRefreshMs,
+                                refreshing = isRefreshingStations,
+                                onStations = { showStationList = true },
+                                onRefresh = { refreshStations(manual = true) }
+                            )
+                            MapHeader(
+                                modifier = Modifier.align(if (shortWindow) Alignment.TopStart else Alignment.TopCenter)
+                                    .padding(start = 12.dp, top = 12.dp, end = if (shortWindow) 88.dp else 12.dp)
+                                    .heightIn(max = (maxHeight - 124.dp).coerceAtLeast(96.dp)),
+                                metric = mapMetric,
+                                average = mapMetricStats?.let { "${formatNum(it.mean, mapMetric.minDecimals)} ${mapMetric.unit}" },
+                                onMetricChange = { mapMetric = it },
+                                onInfo = { showInfo = true },
+                                onSettings = {
+                                    settingsTargetWidgetId = null
+                                    settingsOpenSeq++
+                                    widgetPinsVersion++
+                                    showSettings = true
+                                },
+                                showLegend = showMapLegend
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = "Informationen & Klimanetz"
-                                )
-                            }
-
-                            // Expanding Icon Pill Bar centered between Info & Settings (auto-scrolls active item into full view)
-                            val metricScrollState = rememberScrollState()
-                            val uiDensity = LocalDensity.current
-                            var pillLeftInRoot by remember { mutableFloatStateOf(0f) }
-                            var pillWidthPx by remember { mutableIntStateOf(0) }
-                            val itemScreenBounds = remember { mutableStateMapOf<MapMetric, Pair<Float, Int>>() }
-
-                            LaunchedEffect(mapMetric) {
-                                val padPx = with(uiDensity) { 4.dp.toPx() }
-                                val startMs = System.currentTimeMillis()
-                                // Follow the expand animation frame-by-frame so the newly expanded item stays 100% visible
-                                while (System.currentTimeMillis() - startMs < 420L) {
-                                    withFrameNanos { }
-                                    val bounds = itemScreenBounds[mapMetric] ?: continue
-                                    if (pillWidthPx <= 0) continue
-                                    val visibleLeft = pillLeftInRoot + padPx
-                                    val visibleRight = pillLeftInRoot + pillWidthPx - padPx
-                                    val (itemLeft, itemWidth) = bounds
-                                    val itemRight = itemLeft + itemWidth
-                                    val delta = when {
-                                        itemRight > visibleRight -> itemRight - visibleRight
-                                        itemLeft < visibleLeft -> itemLeft - visibleLeft
-                                        else -> 0f
-                                    }
-                                    if (kotlin.math.abs(delta) > 0.5f) {
-                                        val step = if (kotlin.math.abs(delta) < 3f) delta else delta * 0.45f
-                                        val next = (metricScrollState.value + step)
-                                            .roundToInt()
-                                            .coerceIn(0, metricScrollState.maxValue)
-                                        if (next != metricScrollState.value) {
-                                            metricScrollState.scrollTo(next)
-                                        }
-                                    }
-                                }
-                                // Final exact scroll once expand animation has settled
-                                val finalBounds = itemScreenBounds[mapMetric]
-                                if (finalBounds != null && pillWidthPx > 0) {
-                                    val visibleLeft = pillLeftInRoot + padPx
-                                    val visibleRight = pillLeftInRoot + pillWidthPx - padPx
-                                    val (itemLeft, itemWidth) = finalBounds
-                                    val itemRight = itemLeft + itemWidth
-                                    val delta = when {
-                                        itemRight > visibleRight -> itemRight - visibleRight
-                                        itemLeft < visibleLeft -> itemLeft - visibleLeft
-                                        else -> 0f
-                                    }
-                                    if (kotlin.math.abs(delta) > 0.5f) {
-                                        val target = (metricScrollState.value + delta)
-                                            .roundToInt()
-                                            .coerceIn(0, metricScrollState.maxValue)
-                                        if (target != metricScrollState.value) {
-                                            metricScrollState.animateScrollTo(target)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(start = 70.dp, end = 70.dp, top = 16.dp)
-                                    .height(48.dp)
-                                    .onGloballyPositioned { coords ->
-                                        pillLeftInRoot = coords.positionInRoot().x
-                                        pillWidthPx = coords.size.width
-                                    },
-                                shape = RoundedCornerShape(24.dp),
-                                color = mapButtonContainer.copy(alpha = 0.96f),
-                                tonalElevation = 4.dp,
-                                shadowElevation = 4.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .horizontalScroll(metricScrollState)
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                                        .animateContentSize(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    MapMetric.entries.forEach { metric ->
-                                        val selected = mapMetric == metric
-                                        val itemBg by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                            label = "metricBg"
-                                        )
-                                        val itemFg by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                mapButtonContent.copy(alpha = 0.78f)
-                                            },
-                                            label = "metricFg"
-                                        )
-                                        Surface(
-                                            onClick = { mapMetric = metric },
-                                            shape = RoundedCornerShape(20.dp),
-                                            color = itemBg,
-                                            modifier = Modifier
-                                                .height(40.dp)
-                                                .widthIn(min = 30.dp)
-                                                .onGloballyPositioned { coords ->
-                                                    itemScreenBounds[metric] = coords.positionInRoot().x to coords.size.width
-                                                }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(
-                                                    horizontal = if (selected) 10.dp else 6.dp
-                                                ),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = metric.icon,
-                                                    contentDescription = metric.label,
-                                                    tint = itemFg,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                AnimatedVisibility(
-                                                    visible = selected,
-                                                    enter = fadeIn() + expandHorizontally(),
-                                                    exit = fadeOut() + shrinkHorizontally()
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text(
-                                                            text = metric.shortLabel,
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = itemFg,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FloatingActionButton(
-                                    onClick = {
-                                        settingsTargetWidgetId = null
-                                        settingsOpenSeq++
-                                        widgetPinsVersion++
-                                        showSettings = true
-                                    },
-                                    modifier = Modifier.size(48.dp),
-                                    containerColor = mapButtonContainer,
-                                    contentColor = mapButtonContent
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Settings,
-                                        contentDescription = "Einstellungen"
-                                    )
-                                }
-
-                                FloatingActionButton(
-                                    onClick = { showMapScaleCard = !showMapScaleCard },
-                                    modifier = Modifier.size(48.dp),
-                                    containerColor = if (showMapScaleCard) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        mapButtonContainer
-                                    },
-                                    contentColor = if (showMapScaleCard) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        mapButtonContent
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Layers,
-                                        contentDescription = "Farbskala & Verlauf-Overlay"
-                                    )
-                                }
-                            }
-
-                            // Collapsible color scale legend + quick toggles (Fest/Relativ & Verlauf-Overlay)
-                            AnimatedVisibility(
-                                visible = showMapScaleCard,
-                                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
-                                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(start = 16.dp, end = 70.dp, top = 74.dp)
-                                    .widthIn(max = 420.dp)
-                                    .fillMaxWidth()
-                            ) {
-                                MapColorScaleCard(
+                                MapLegend(
                                     mapMetric = mapMetric,
                                     useRelativeScale = mapRelativeScale,
                                     showGradientOverlay = mapGradientOverlay,
                                     stats = mapMetricStats,
-                                    containerColor = mapButtonContainer,
-                                    contentColor = mapButtonContent,
                                     onToggleRelativeScale = { rel ->
                                         mapRelativeScale = rel
                                         KlimaStore.setMapRelativeScale(this@MainActivity, rel)
@@ -954,100 +726,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
-
-                            // Bottom-left Station List & Search FAB
-                            FloatingActionButton(
-                                onClick = { showStationList = true },
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(16.dp),
-                                containerColor = mapButtonContainer,
-                                contentColor = mapButtonContent
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
-                                    contentDescription = "Stationsliste & Suche"
-                                )
-                            }
                         }
 
-                        // Bottom-center: compact refresh/status pill + OpenStreetMap attribution (ODbL)
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Surface(
+                            onClick = {
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, "https://www.openstreetmap.org/copyright".toUri()))
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 4.dp),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surface
                         ) {
-                            if (!isEditingLocation) {
-                                val standLabel = remember(lastRefreshMs) {
-                                    if (lastRefreshMs > 0L) {
-                                        "Stand ${SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(lastRefreshMs))}"
-                                    } else {
-                                        "Aktualisieren"
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = mapButtonContainer.copy(alpha = 0.88f),
-                                    tonalElevation = 2.dp,
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clickable { refreshStations(manual = true) }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (isRefreshingStations) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(11.dp),
-                                                strokeWidth = 1.6.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = "Daten aktualisieren",
-                                                tint = mapButtonContent.copy(alpha = 0.78f),
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = if (isRefreshingStations) "Aktualisiere …" else standLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = mapButtonContent.copy(alpha = 0.85f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-                                    .clickable {
-                                        runCatching {
-                                            startActivity(
-                                                Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    "https://www.openstreetmap.org/copyright".toUri()
-                                                )
-                                            )
-                                        }
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = "© OpenStreetMap",
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                    maxLines = 1
-                                )
-                            }
+                            Text(
+                                "© OpenStreetMap",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
 
                         // Centered movable pin & manual-location banner while positioning pin (global or per-widget)
@@ -1106,6 +801,8 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .padding(16.dp)
+                                    .widthIn(max = 520.dp)
+                                    .heightIn(max = (maxHeight / 2 - 48.dp).coerceAtLeast(96.dp))
                                     .fillMaxWidth(),
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
@@ -1113,7 +810,8 @@ class MainActivity : ComponentActivity() {
                                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1308,10 +1006,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (showStationList) {
-                    val listSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                    val listSheetState = rememberBottomSheetState(
+                        initialValue = SheetValue.Hidden,
+                        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+                    )
                     ModalBottomSheet(
                         onDismissRequest = { showStationList = false },
-                        sheetState = listSheetState
+                        sheetState = listSheetState,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         StationListSheet(
                             stations = stations,
@@ -1329,10 +1031,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (showBottomSheet && selectedStation != null) {
-                    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
                     ModalBottomSheet(
                         onDismissRequest = { showBottomSheet = false },
-                        sheetState = sheetState
+                        sheetState = sheetState,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         StationDetails(
                             station = selectedStation!!,
@@ -1515,25 +1218,6 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
-}
-
-@Composable
-fun KlimaTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
-) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
 }
 
 private const val GPS_DOT_COLOR = 0xFF1E88E5.toInt()
@@ -2066,257 +1750,152 @@ private class DoubleTapDragZoomOverlay(context: Context) : Overlay() {
 }
 
 @Composable
-private fun MapColorScaleCard(
+private fun MapLegend(
     mapMetric: MapMetric,
     useRelativeScale: Boolean,
     showGradientOverlay: Boolean,
     stats: MapMetricStats?,
-    containerColor: Color,
-    contentColor: Color,
     onToggleRelativeScale: (Boolean) -> Unit,
     onToggleGradientOverlay: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor.copy(alpha = 0.94f),
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp
+    val contentColor = MaterialTheme.colorScheme.onSurface
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ConnectedChoices(listOf(false, true), useRelativeScale, onToggleRelativeScale, Modifier.fillMaxWidth()) {
+            Text(if (it) "Relativ" else "Fest")
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = showGradientOverlay,
+                role = Role.Switch,
+                onValueChange = onToggleGradientOverlay
+            ),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Text("Farbverlauf", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Switch(checked = showGradientOverlay, onCheckedChange = null)
+        }
+
+        if (!useRelativeScale) {
+            val bands = fixedScaleBands(mapMetric)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                        .padding(3.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val fixedSelected = !useRelativeScale
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (fixedSelected) MaterialTheme.colorScheme.primaryContainer
-                                    else Color.Transparent
-                                )
-                                .clickable { if (!fixedSelected) onToggleRelativeScale(false) }
-                                .padding(horizontal = 11.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Fest",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (fixedSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (fixedSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    contentColor.copy(alpha = 0.76f)
-                                },
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (useRelativeScale) MaterialTheme.colorScheme.primaryContainer
-                                    else Color.Transparent
-                                )
-                                .clickable { if (!useRelativeScale) onToggleRelativeScale(true) }
-                                .padding(horizontal = 11.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Relativ",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (useRelativeScale) FontWeight.Bold else FontWeight.Medium,
-                                color = if (useRelativeScale) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    contentColor.copy(alpha = 0.76f)
-                                },
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.width(6.dp))
-
-                Row(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(
-                            if (showGradientOverlay) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                            }
-                        )
-                        .clickable { onToggleGradientOverlay(!showGradientOverlay) }
-                        .padding(horizontal = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Layers,
-                        contentDescription = "Farbverlauf-Overlay umschalten",
-                        tint = if (showGradientOverlay) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            contentColor.copy(alpha = 0.76f)
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Verlauf",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (showGradientOverlay) FontWeight.Bold else FontWeight.Medium,
-                        color = if (showGradientOverlay) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            contentColor.copy(alpha = 0.76f)
-                        },
-                        maxLines = 1,
-                        softWrap = false
+                bands.forEach { band ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(band.color))
                     )
                 }
             }
-
-            if (!useRelativeScale) {
-                val bands = fixedScaleBands(mapMetric)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                ) {
-                    bands.forEach { band ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(0.5f))
+                bands.forEachIndexed { idx, band ->
+                    if (idx < bands.lastIndex && band.upperExclusive != null) {
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Color(band.color))
-                        )
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(0.5f))
-                    bands.forEachIndexed { idx, band ->
-                        if (idx < bands.lastIndex && band.upperExclusive != null) {
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = formatMapValue(band.upperExclusive, minDecimals = 0),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = contentColor.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = formatMapValue(band.upperExclusive, minDecimals = 0),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
-                    Spacer(Modifier.weight(0.5f))
                 }
-            } else {
-                val rampColors = relativeMarkerRamp(mapMetric).map { Color(it.second) }
+                Spacer(Modifier.weight(0.5f))
+            }
+        } else {
+            val rampColors = relativeMarkerRamp(mapMetric).map { Color(it.second) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Brush.horizontalGradient(rampColors))
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val minTxt = stats?.let { formatMapValue(it.min, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Min"
+                val meanTxt = stats?.let { "Ø ${formatNum(it.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}" } ?: "Ø"
+                val maxTxt = stats?.let { formatMapValue(it.max, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Max"
+                Text(
+                    text = minTxt,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.8f),
+                    maxLines = 1
+                )
+                Text(
+                    text = meanTxt,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor.copy(alpha = 0.72f),
+                    maxLines = 1
+                )
+                Text(
+                    text = maxTxt,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.8f),
+                    maxLines = 1
+                )
+            }
+        }
+
+        if (showGradientOverlay && stats != null) {
+            val overlayColors = remember(mapMetric) {
+                val stops = UMWELTZWILLING_RDBU_RAMP.map { Color(it.second) }
+                if (mapMetric.invertRelativeGradient) stops.reversed() else stops
+            }
+            val devStr = formatNum(stats.maxDeviation, mapMetric.minDecimals)
+            val meanStr = "${formatNum(stats.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}"
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Brush.horizontalGradient(rampColors))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Brush.horizontalGradient(overlayColors))
+                        .border(
+                            width = 0.5.dp,
+                            color = contentColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(3.dp)
+                        )
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val minTxt = stats?.let { formatMapValue(it.min, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Min"
-                    val meanTxt = stats?.let { "Ø ${formatNum(it.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}" } ?: "Ø"
-                    val maxTxt = stats?.let { formatMapValue(it.max, mapMetric.minDecimals, mapMetric.markerSuffix) } ?: "Max"
                     Text(
-                        text = minTxt,
+                        text = "-$devStr ${mapMetric.unit}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.8f),
-                        maxLines = 1
-                    )
-                    Text(
-                        text = meanTxt,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
                         color = contentColor.copy(alpha = 0.72f),
                         maxLines = 1
                     )
                     Text(
-                        text = maxTxt,
+                        text = "Verlauf · Ø $meanStr",
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.8f),
+                        color = contentColor.copy(alpha = 0.68f),
                         maxLines = 1
                     )
-                }
-            }
-
-            if (showGradientOverlay && stats != null) {
-                val overlayColors = remember(mapMetric) {
-                    val stops = UMWELTZWILLING_RDBU_RAMP.map { Color(it.second) }
-                    if (mapMetric.invertRelativeGradient) stops.reversed() else stops
-                }
-                val devStr = formatNum(stats.maxDeviation, mapMetric.minDecimals)
-                val meanStr = "${formatNum(stats.mean, mapMetric.minDecimals)}${mapMetric.markerSuffix}"
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Brush.horizontalGradient(overlayColors))
-                            .border(
-                                width = 0.5.dp,
-                                color = contentColor.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(3.dp)
-                            )
+                    Text(
+                        text = "+$devStr ${mapMetric.unit}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.72f),
+                        maxLines = 1
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "-$devStr ${mapMetric.unit}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.72f),
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "Verlauf · Ø $meanStr",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.68f),
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "+$devStr ${mapMetric.unit}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.72f),
-                            maxLines = 1
-                        )
-                    }
                 }
             }
         }
@@ -2380,9 +1959,10 @@ private fun OsmMapView(
     val locationsLayer = remember { FolderOverlay() }
     val doubleTapDragZoomOverlay = remember { DoubleTapDragZoomOverlay(context) }
 
-    val density = context.resources.displayMetrics.density
-    val blueGpsDotDrawable = remember(density) {
-        BitmapDrawable(context.resources, createBlueGpsDotBitmap(density))
+    val density = LocalDensity.current.density
+    val resources = LocalResources.current
+    val blueGpsDotDrawable = remember(resources, density) {
+        BitmapDrawable(resources, createBlueGpsDotBitmap(density))
     }
     val redPinDrawable = remember(density) {
         createManualPinDrawable(context, density)
@@ -2461,7 +2041,7 @@ private fun OsmMapView(
     }
 
     // Layer 2: Station markers (colored by fixed or relative scale & labeled by active MapMetric; stale sensors muted)
-    LaunchedEffect(stations, mapMetric, useRelativeScale, metricStats) {
+    LaunchedEffect(stations, mapMetric, useRelativeScale, metricStats, density, resources) {
         stationsLayer.items.clear()
         val nowMs = System.currentTimeMillis()
 
@@ -2492,7 +2072,12 @@ private fun OsmMapView(
                     text.length == 4 -> 25f
                     else -> 22f
                 }
-                this.color = android.graphics.Color.WHITE
+                // Above this luminance black gives higher contrast than white.
+                this.color = if (androidx.core.graphics.ColorUtils.calculateLuminance(finalBgColor) > 0.179) {
+                    android.graphics.Color.BLACK
+                } else {
+                    android.graphics.Color.WHITE
+                }
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.DEFAULT_BOLD
             }
@@ -2520,9 +2105,11 @@ private fun OsmMapView(
             val showWindArrow = (mapMetric == MapMetric.WIND || mapMetric == MapMetric.GUST) && s.windDirDeg != null
             val arrowPad = if (showWindArrow) 16f else 0f
             val center = radius + arrowPad
-            val size = (center * 2f).toInt()
+            // Draw in the same coordinate system across display densities.
+            val scale = density / 2f
+            val size = (center * 2f * scale).roundToInt()
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
+            val canvas = Canvas(bitmap).apply { scale(scale, scale) }
 
             // Wind direction pointer showing where the wind is blowing TO (meteorological windDirDeg + 180°)
             if (showWindArrow) {
@@ -2557,7 +2144,7 @@ private fun OsmMapView(
             val yOffset = textBounds.height() / 2f - textBounds.bottom
             canvas.drawText(text, center, center + yOffset, paint)
 
-            marker.icon = BitmapDrawable(context.resources, bitmap)
+            marker.icon = BitmapDrawable(resources, bitmap)
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             marker.setOnMarkerClickListener { _, _ ->
                 latestOnStationClick(s)
@@ -2724,7 +2311,6 @@ private fun StationListSheet(
     var query by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(StationSortMode.DISTANCE) }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val nowMs = remember { System.currentTimeMillis() }
 
     LaunchedEffect(sortMode, query) {
@@ -2762,83 +2348,31 @@ private fun StationListSheet(
         }
     }
 
+    val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(0.88f)
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = "Klimastationen (${stations.size})",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Klimastationen (${stations.size})", style = MaterialTheme.typography.headlineSmallEmphasized)
             if (cityAvgTemp != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        text = "Ø Aachen ${formatNum(cityAvgTemp, 1)} °C",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                Text(
+                    "Ø Aachen ${formatNum(cityAvgTemp)} °C",
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.primary
+                )
             }
         }
-
-        // Quick Extreme Cards (Coldest, Warmest, Windiest in Aachen)
-        if (coldestStation != null || warmestStation != null || windiestStation != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                coldestStation?.let { s ->
-                    ExtremeQuickCard(
-                        label = "Kühlste",
-                        value = "${formatNum(s.temperature, 1)} °C",
-                        stationName = s.name,
-                        accent = Color(0xFF1E88E5),
-                        onClick = { onSelectStation(s) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                warmestStation?.let { s ->
-                    ExtremeQuickCard(
-                        label = "Wärmste",
-                        value = "${formatNum(s.temperature, 1)} °C",
-                        stationName = s.name,
-                        accent = Color(0xFFE53935),
-                        onClick = { onSelectStation(s) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                windiestStation?.let { s ->
-                    ExtremeQuickCard(
-                        label = "Windigste",
-                        value = "${formatNum(s.windSpeed, 1)} m/s",
-                        stationName = s.name,
-                        accent = Color(0xFF00897B),
-                        onClick = { onSelectStation(s) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        OutlinedTextField(
+        TextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Station suchen …") },
+            placeholder = { Text("Station suchen") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = if (query.isNotEmpty()) {
                 {
@@ -2848,104 +2382,117 @@ private fun StationListSheet(
                 }
             } else null,
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedContainerColor = colors.surfaceContainerHigh,
+                unfocusedContainerColor = colors.surfaceContainerHigh
+            ),
             modifier = Modifier.fillMaxWidth()
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            StationSortMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = sortMode == mode,
-                    onClick = {
-                        if (sortMode == mode) {
-                            scope.launch { listState.animateScrollToItem(0) }
-                        } else {
-                            sortMode = mode
-                        }
-                    },
-                    label = { Text(mode.label) }
-                )
-            }
-        }
 
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             contentPadding = PaddingValues(bottom = 20.dp)
         ) {
-            items(filteredSorted, key = { it.name }) { s ->
-                val stale = s.isStale(nowMs)
-                val trend = trends[s.name]
-                Surface(
-                    onClick = { onSelectStation(s) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ) {
+            if (query.isBlank() && (coldestStation != null || warmestStation != null || windiestStation != null)) {
+                item {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(if (stale) Color.Gray else composeTempColor(s.temperature))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = s.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (s.isPinned) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Filled.PushPin,
-                                        contentDescription = "Gepinnt",
-                                        tint = Color(0xFFE91E63),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                if (stale) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "veraltet",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            val sub = listOfNotNull(
-                                "${formatNum(s.distanceKm, 1)} km",
-                                s.humidity?.let { "${formatNum(it, 0)}%" },
-                                s.windSpeed?.let { "${formatNum(it, 1)} m/s" },
-                                s.solarRadiation?.let { "${formatNum(it, 0)} W/m²" }
-                            ).joinToString(" · ")
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        coldestStation?.let { station ->
+                            ExtremeQuickCard(
+                                "Kühlste", "${formatNum(station.temperature)} °C", station.name,
+                                if (dark) Color(0xFF163C57) else Color(0xFFD6EBFF),
+                                { onSelectStation(station) }, Modifier.weight(1f)
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        val arrow = if (!stale && trend != null) " ${trendArrow(trend)}" else ""
-                        Text(
-                            text = "${formatNum(s.temperature, 1)}°$arrow",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (stale) MaterialTheme.colorScheme.onSurfaceVariant else composeTempColor(s.temperature)
+                        warmestStation?.let { station ->
+                            ExtremeQuickCard(
+                                "Wärmste", "${formatNum(station.temperature)} °C", station.name,
+                                if (dark) Color(0xFF5D321D) else Color(0xFFFFE0CB),
+                                { onSelectStation(station) }, Modifier.weight(1f)
+                            )
+                        }
+                        windiestStation?.let { station ->
+                            ExtremeQuickCard(
+                                "Windigste", "${formatNum(station.windSpeed)} m/s", station.name,
+                                colors.secondaryContainer, { onSelectStation(station) }, Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StationSortMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = sortMode == mode,
+                            onClick = { sortMode = mode },
+                            label = { Text(mode.label) }
                         )
+                    }
+                }
+            }
+            if (filteredSorted.isEmpty()) {
+                item {
+                    Text(
+                        if (stations.isEmpty()) "Keine Messdaten verfügbar. Aktualisiere die Karte."
+                        else "Keine passende Station gefunden. Versuche einen anderen Namen.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                }
+            }
+            itemsIndexed(filteredSorted, key = { _, station -> station.name }) { index, station ->
+                val stale = station.isStale(nowMs)
+                val trend = trends[station.name]
+                SegmentedListItem(
+                    onClick = { onSelectStation(station) },
+                    shapes = ListItemDefaults.segmentedShapes(index, filteredSorted.size),
+                    colors = ListItemDefaults.segmentedColors(containerColor = colors.surfaceContainer),
+                    leadingContent = {
+                        Box(
+                            Modifier.size(12.dp).background(
+                                if (stale) colors.outline else composeTempColor(station.temperature), CircleShape
+                            )
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            listOfNotNull(
+                                "${formatNum(station.distanceKm)} km",
+                                station.humidity?.let { "${formatNum(it, 0)} %" },
+                                station.windSpeed?.let { "${formatNum(it)} m/s" },
+                                station.solarRadiation?.let { "${formatNum(it, 0)} W/m²" }
+                            ).joinToString(" · ")
+                        )
+                    },
+                    trailingContent = {
+                        Column(horizontalAlignment = Alignment.End) {
+                            val arrow = if (!stale && trend != null) " ${trendArrow(trend)}" else ""
+                            Text(
+                                "${formatNum(station.temperature)}°$arrow",
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                color = if (stale) colors.onSurfaceVariant else colors.onSurface
+                            )
+                            if (stale) Text("veraltet", style = MaterialTheme.typography.labelSmall, color = colors.error)
+                        }
+                    }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (station.isPinned) {
+                            Icon(Icons.Filled.PushPin, "Gepinnt", Modifier.size(18.dp), tint = colors.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(station.name, style = MaterialTheme.typography.titleMediumEmphasized)
                     }
                 }
             }
@@ -2958,33 +2505,23 @@ private fun ExtremeQuickCard(
     label: String,
     value: String,
     stationName: String,
-    accent: Color,
+    containerColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = modifier
+        shape = MaterialTheme.shapes.large,
+        color = containerColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.fillMaxHeight()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(value, style = MaterialTheme.typography.titleMediumEmphasized)
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                maxLines = 1
-            )
-            Text(
-                text = stationName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                stationName,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2992,7 +2529,7 @@ private fun ExtremeQuickCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StationDetails(
     station: Sensor,
@@ -3095,7 +2632,7 @@ fun StationDetails(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -3114,8 +2651,7 @@ fun StationDetails(
             ) {
                 Icon(
                     imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                    contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen",
-                    tint = if (pinned) Color(0xFFE91E63) else MaterialTheme.colorScheme.onSurfaceVariant
+                    contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
                 )
             }
         }
@@ -3146,166 +2682,93 @@ fun StationDetails(
             }
         }
 
-        // Hero Temperature & Atmosphere Card
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-            ),
-            shape = RoundedCornerShape(16.dp)
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.extraLarge
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Column {
                         Text(
-                            text = "Temperatur",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "${formatNum(station.temperature)} °C",
+                            style = MaterialTheme.typography.displaySmallEmphasized,
+                            fontWeight = FontWeight.Bold
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (stationTrend != null && !isStale) {
                             Text(
-                                text = "${formatNum(station.temperature, 1)} °C",
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = composeTempColor(station.temperature)
+                                when {
+                                    stationTrend > 0 -> "Temperatur steigt"
+                                    stationTrend < 0 -> "Temperatur fällt"
+                                    else -> "Temperatur stabil"
+                                },
+                                style = MaterialTheme.typography.labelLarge
                             )
-                            if (stationTrend != null && !isStale) {
-                                Spacer(Modifier.width(8.dp))
-                                val trendText = when {
-                                    stationTrend > 0 -> "↗ steigend"
-                                    stationTrend < 0 -> "↘ fallend"
-                                    else -> "→ stabil"
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
-                                ) {
-                                    Text(
-                                        text = trendText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
                         }
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "Min: ${formatNum(station.tempMin, 1)} °C",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = "Max: ${formatNum(station.tempMax, 1)} °C",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                    Column(Modifier.align(Alignment.CenterVertically)) {
+                        Text("Min. ${formatNum(station.tempMin)} °C", style = MaterialTheme.typography.bodyMedium)
+                        Text("Max. ${formatNum(station.tempMax)} °C", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-
-                // Urban Heat Island / Aachen City Average Delta Badge
                 if (cityDelta != null && cityAvgTemp != null) {
                     val sign = if (cityDelta >= 0) "+" else ""
-                    val deltaDesc = when {
-                        cityDelta >= 0.25 -> "wärmer als Stadtschnitt"
-                        cityDelta <= -0.25 -> "kühler als Stadtschnitt"
-                        else -> "im Aachener Stadtschnitt"
-                    }
-                    val badgeColor = when {
-                        cityDelta >= 0.5 -> Color(0xFFE53935).copy(alpha = 0.14f)
-                        cityDelta <= -0.5 -> Color(0xFF1E88E5).copy(alpha = 0.14f)
-                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-                    }
-                    val badgeTextColor = when {
-                        cityDelta >= 0.5 -> Color(0xFFD32F2F)
-                        cityDelta <= -0.5 -> Color(0xFF1565C0)
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = badgeColor
-                    ) {
-                        Text(
-                            text = "$sign${formatNum(cityDelta, 1)} °C $deltaDesc (Ø ${formatNum(cityAvgTemp, 1)} °C)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeTextColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    MetricTile(
-                        label = "Gefühlt",
-                        value = "${formatNum(feelsLikeTemp, 1)} °C",
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricTile(
-                        label = "Taupunkt",
-                        value = "${formatNum(dewPointTemp, 1)} °C",
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricTile(
-                        label = "Feuchtigkeit",
-                        value = "${formatNum(station.humidity, 1)} %",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    MetricTile(
-                        label = "Luftdruck",
-                        value = "${formatNum(station.pressure, 0)} hPa",
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricTile(
-                        label = "Sonneneinstrahlung",
-                        value = "${formatNum(station.solarRadiation, 0)} W/m²",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.weight(1f))
-                }
-
-                if (helixTime != null) {
                     Text(
-                        text = "Klimasensor: $helixTime",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        "Ø Aachen ${formatNum(cityAvgTemp)} °C  ·  Differenz $sign${formatNum(cityDelta)} °C",
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.large)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.25f) 2 else 3,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                MetricTile("Gefühlt", "${formatNum(feelsLikeTemp)} °C", Modifier.widthIn(min = 88.dp).weight(1f))
+                MetricTile("Taupunkt", "${formatNum(dewPointTemp)} °C", Modifier.widthIn(min = 88.dp).weight(1f))
+                MetricTile("Feuchtigkeit", "${formatNum(station.humidity)} %", Modifier.widthIn(min = 88.dp).weight(1f))
+                MetricTile("Luftdruck", "${formatNum(station.pressure, 0)} hPa", Modifier.widthIn(min = 88.dp).weight(1f))
+                MetricTile("Sonneneinstrahlung", "${formatNum(station.solarRadiation, 0)} W/m²", Modifier.widthIn(min = 144.dp).weight(2f))
+            }
+            if (helixTime != null) {
+                Text(
+                    text = "Klimasensor: $helixTime",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
         // Complete Wind & Gusts Card (all available WFS wind fields)
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
             ),
-            shape = RoundedCornerShape(16.dp)
+            shape = MaterialTheme.shapes.large
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Wind & Böen",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Air, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Wind & Böen", style = MaterialTheme.typography.titleMediumEmphasized)
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3427,10 +2890,7 @@ fun StationDetails(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                     val compareChipLabel = when (compareTargets.size) {
                         0 -> "Vergleich"
                         1 -> compareTargets.first().label
@@ -3455,18 +2915,10 @@ fun StationDetails(
                             )
                         }
                     )
-
-                    FilterChip(
-                        selected = !show30Days,
-                        onClick = { show30Days = false },
-                        label = { Text("24h") }
-                    )
-                    FilterChip(
-                        selected = show30Days,
-                        onClick = { show30Days = true },
-                        label = { Text("30 T") }
-                    )
                 }
+            }
+            ConnectedChoices(listOf(false, true), show30Days, { show30Days = it }, Modifier.fillMaxWidth()) {
+                Text(if (it) "30 Tage" else "24 Stunden")
             }
 
             if (compareTargets.isNotEmpty()) {
@@ -3573,7 +3025,7 @@ fun StationDetails(
                     modifier = Modifier.fillMaxWidth().height(200.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    LoadingIndicator()
                 }
             } else {
                 InteractiveClimateChart(
@@ -3754,16 +3206,13 @@ private fun MetricTile(
     Column(modifier = modifier) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold
+            style = MaterialTheme.typography.titleMediumEmphasized
         )
     }
 }
@@ -4518,21 +3967,6 @@ fun SettingsScreen(
     }
 
     val cs = MaterialTheme.colorScheme
-    val previewBitmap = remember(previewDisplayState, isDark, cs) {
-        renderWidgetLivePreviewBitmap(
-            context = context,
-            displayState = previewDisplayState,
-            widthDp = 330f,
-            heightDp = 152f,
-            surfaceColor = cs.surface.toArgb(),
-            surfaceVariantColor = cs.surfaceVariant.toArgb(),
-            outlineColor = cs.outline.toArgb(),
-            onSurfaceColor = cs.onSurface.toArgb(),
-            onSurfaceVariantColor = cs.onSurfaceVariant.toArgb(),
-            isDark = isDark
-        )
-    }
-
     val settingsTabs = listOf("Widgets", "Warnungen")
     val settingsPagerState = rememberPagerState(pageCount = { settingsTabs.size })
 
@@ -4540,7 +3974,7 @@ fun SettingsScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Einstellungen") },
+                    title = { Text("Einstellungen", style = MaterialTheme.typography.titleLargeEmphasized) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -4594,22 +4028,22 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .padding(padding)
-                    .fillMaxSize()
+                    .fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PrimaryTabRow(selectedTabIndex = settingsPagerState.currentPage) {
-                    settingsTabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = settingsPagerState.currentPage == index,
-                            onClick = { scope.launch { settingsPagerState.animateScrollToPage(index) } },
-                            text = { Text(title) }
-                        )
-                    }
-                }
+                ConnectedChoices(
+                    options = settingsTabs,
+                    selection = settingsTabs[settingsPagerState.currentPage],
+                    onSelect = { title -> scope.launch { settingsPagerState.animateScrollToPage(settingsTabs.indexOf(title)) } },
+                    modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) { Text(it) }
 
                 HorizontalPager(
                     state = settingsPagerState,
                     modifier = Modifier
                         .weight(1f)
+                        .widthIn(max = 680.dp)
                         .fillMaxWidth()
                 ) { page ->
                     Column(
@@ -4622,7 +4056,7 @@ fun SettingsScreen(
                 // --- LIVE WIDGET PREVIEW ---
                 Text(
                     text = "Live-Vorschau",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp)
                 )
@@ -4632,7 +4066,7 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(MaterialTheme.shapes.extraLarge)
                         .background(
                             Brush.linearGradient(
                                 colors = if (isDark) {
@@ -4647,23 +4081,33 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(cs.surface.copy(alpha = widgetConfig.bgOpacityPercent / 100f))
-                            .border(
-                                width = 1.dp,
-                                color = cs.outline.copy(alpha = 0.25f),
-                                shape = RoundedCornerShape(16.dp)
-                            )
                             .padding(10.dp)
                     ) {
-                        Image(
-                            bitmap = previewBitmap.asImageBitmap(),
-                            contentDescription = "Live-Vorschau des Klima-Widgets",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(152.dp)
-                        )
+                        BoxWithConstraints(Modifier.fillMaxWidth().height(152.dp)) {
+                            val width = maxWidth.value
+                            val height = maxHeight.value
+                            val previewBitmap = remember(previewDisplayState, isDark, cs, width, height) {
+                                renderWidgetLivePreviewBitmap(
+                                    context = context,
+                                    displayState = previewDisplayState,
+                                    widthDp = width,
+                                    heightDp = height,
+                                    surfaceColor = cs.surface.toArgb(),
+                                    surfaceVariantColor = cs.surfaceContainerHigh.toArgb(),
+                                    onSurfaceColor = cs.onSurface.toArgb(),
+                                    onSurfaceVariantColor = cs.onSurfaceVariant.toArgb(),
+                                    isDark = isDark
+                                )
+                            }
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
+                                contentDescription = "Live-Vorschau des Klima-Widgets",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().height(26.dp),
@@ -4674,7 +4118,7 @@ fun SettingsScreen(
                                 color = cs.secondaryContainer
                             ) {
                                 Text(
-                                    text = if (widgetConfig.useFallback) "📍 Manuell" else "🛰 GPS",
+                                    text = if (widgetConfig.useFallback) "Manuell" else "GPS",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = cs.onSecondaryContainer,
@@ -4682,8 +4126,10 @@ fun SettingsScreen(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
+                            Icon(Icons.Default.Refresh, null, Modifier.size(18.dp), tint = cs.primary)
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "↻ Stand 14:30",
+                                text = "Stand 14:30",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -4897,7 +4343,7 @@ fun SettingsScreen(
                 // --- STATIONS & AVERAGE ---
                 Text(
                     text = "Stationen & Mittelwert",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -4917,23 +4363,13 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        (1..5).forEach { count ->
-                            FilterChip(
-                                selected = widgetConfig.stationCount == count,
-                                onClick = {
-                                    applyWidgetConfig(widgetConfig.copy(stationCount = count))
-                                },
-                                label = { Text("$count") }
-                            )
-                        }
-                    }
+                    ConnectedChoices(
+                        options = (1..5).toList(),
+                        selection = widgetConfig.stationCount,
+                        onSelect = { applyWidgetConfig(widgetConfig.copy(stationCount = it)) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("$it") }
                 }
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
                 SettingsToggleItem(
                     title = "Mittelwert berechnen",
@@ -4943,8 +4379,6 @@ fun SettingsScreen(
                         applyWidgetConfig(widgetConfig.copy(showAverage = enabled))
                     }
                 )
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
                 SettingsToggleItem(
                     title = "Veraltete Sensoren (> 2 Std.) ausblenden",
@@ -4962,7 +4396,7 @@ fun SettingsScreen(
                 // --- WIDGET METRICS ---
                 Text(
                     text = "Angezeigte Werte im Widget",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5035,7 +4469,7 @@ fun SettingsScreen(
                 // --- FONT SCALE & OPACITY ---
                 Text(
                     text = "Optik & Schriftgröße",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5061,7 +4495,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    SettingsSlider(
                         value = widgetConfig.textScalePercent.toFloat(),
                         onValueChange = { value ->
                             val snapped = ((value / 5f).roundToInt() * 5).coerceIn(70, 140)
@@ -5098,7 +4532,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    SettingsSlider(
                         value = widgetConfig.bgOpacityPercent.toFloat(),
                         onValueChange = { value ->
                             val snapped = ((value / 5f).roundToInt() * 5).coerceIn(0, 100)
@@ -5119,7 +4553,7 @@ fun SettingsScreen(
                 // --- OVERFLOW MODE ---
                 Text(
                     text = "Darstellung bei wenig Platz",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5131,39 +4565,22 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
 
-                WidgetOverflowMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (widgetConfig.overflowMode != mode) {
-                                    applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = widgetConfig.overflowMode == mode,
+                Column(
+                    Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+                ) {
+                    WidgetOverflowMode.entries.forEachIndexed { index, mode ->
+                        val active = widgetConfig.overflowMode == mode
+                        SegmentedListItem(
+                            selected = active,
                             onClick = {
-                                if (widgetConfig.overflowMode != mode) {
-                                    applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
-                                }
-                            }
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                                if (!active) applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(index, WidgetOverflowMode.entries.size),
+                            colors = ListItemDefaults.segmentedColors(containerColor = cs.surfaceContainer),
+                            leadingContent = { RadioButton(selected = active, onClick = null) },
+                            supportingContent = { Text(mode.description) }
+                        ) { Text(mode.label) }
                     }
                 }
 
@@ -5172,7 +4589,7 @@ fun SettingsScreen(
                 // --- LOCATION & UPDATE INTERVAL ---
                 Text(
                     text = "Widget-Standort & Aktualisierung",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5185,22 +4602,19 @@ fun SettingsScreen(
                         text = "Aktualisierungsintervall im Hintergrund",
                         style = MaterialTheme.typography.bodyLarge
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(15, 30, 60).forEach { mins ->
-                            FilterChip(
-                                selected = updateIntervalMin == mins,
-                                onClick = {
-                                    updateIntervalMin = mins
-                                    KlimaStore.setUpdateIntervalMinutes(context, mins)
-                                    UpdateWorker.schedule(context, replace = true)
-                                },
-                                label = { Text("$mins Min.") }
-                            )
-                        }
-                    }
+                    ConnectedChoices(
+                        options = listOf(15, 30, 60),
+                        selection = updateIntervalMin,
+                        onSelect = { mins ->
+                            if (updateIntervalMin != mins) {
+                                updateIntervalMin = mins
+                                KlimaStore.setUpdateIntervalMinutes(context, mins)
+                                UpdateWorker.schedule(context, replace = true)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("$it Min.") }
                 }
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
                 SettingsToggleItem(
                     title = "Automatischer Pin bei fehlendem GPS",
@@ -5212,8 +4626,6 @@ fun SettingsScreen(
                         scope.launch { SensorWidget.syncAndUpdateAll(context) }
                     }
                 )
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
                 SettingsToggleItem(
                     title = "Automatischer Pin ab Entfernung",
@@ -5249,7 +4661,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Slider(
+                        SettingsSlider(
                             value = maxDistanceKm.toFloat(),
                             onValueChange = { value ->
                                 val rounded = value.roundToInt().coerceIn(1, 50)
@@ -5272,7 +4684,7 @@ fun SettingsScreen(
 
                 Text(
                     text = "Karte",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5309,8 +4721,8 @@ fun SettingsScreen(
                         } else {
                 // --- THRESHOLD ALERTS ---
                 Text(
-                    text = "Klima-Warnungen (Benachrichtigungen)",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "Benachrichtigungen",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
                 )
@@ -5342,108 +4754,52 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Heat alert
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = Color(0xFFE53935),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Hitzewarnung ab $alertHeatC °C", style = MaterialTheme.typography.bodyMedium)
+                        AlertThreshold(
+                            title = "Hitzewarnung ab $alertHeatC °C",
+                            icon = Icons.Default.WbSunny,
+                            enabled = alertHeatEnabled,
+                            onEnabledChange = {
+                                alertHeatEnabled = it
+                                KlimaStore.setAlertHeatEnabled(context, it)
+                            },
+                            value = alertHeatC,
+                            range = 20..40,
+                            onChange = {
+                                alertHeatC = it
+                                KlimaStore.setAlertHeatThresholdC(context, it)
                             }
-                            Switch(
-                                checked = alertHeatEnabled,
-                                onCheckedChange = {
-                                    alertHeatEnabled = it
-                                    KlimaStore.setAlertHeatEnabled(context, it)
-                                }
-                            )
-                        }
-                        if (alertHeatEnabled) {
-                            Slider(
-                                value = alertHeatC.toFloat(),
-                                onValueChange = { v ->
-                                    val r = v.roundToInt().coerceIn(20, 40)
-                                    alertHeatC = r
-                                    KlimaStore.setAlertHeatThresholdC(context, r)
-                                },
-                                valueRange = 20f..40f,
-                                steps = 19
-                            )
-                        }
-
-                        // Frost alert
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.AcUnit,
-                                    contentDescription = null,
-                                    tint = Color(0xFF1E88E5),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Frostwarnung ab $alertFrostC °C", style = MaterialTheme.typography.bodyMedium)
+                        )
+                        AlertThreshold(
+                            title = "Frostwarnung ab $alertFrostC °C",
+                            icon = Icons.Default.AcUnit,
+                            enabled = alertFrostEnabled,
+                            onEnabledChange = {
+                                alertFrostEnabled = it
+                                KlimaStore.setAlertFrostEnabled(context, it)
+                            },
+                            value = alertFrostC,
+                            range = -15..5,
+                            onChange = {
+                                alertFrostC = it
+                                KlimaStore.setAlertFrostThresholdC(context, it)
                             }
-                            Switch(
-                                checked = alertFrostEnabled,
-                                onCheckedChange = {
-                                    alertFrostEnabled = it
-                                    KlimaStore.setAlertFrostEnabled(context, it)
-                                }
-                            )
-                        }
-                        if (alertFrostEnabled) {
-                            Slider(
-                                value = alertFrostC.toFloat(),
-                                onValueChange = { v ->
-                                    val r = v.roundToInt().coerceIn(-15, 5)
-                                    alertFrostC = r
-                                    KlimaStore.setAlertFrostThresholdC(context, r)
-                                },
-                                valueRange = -15f..5f,
-                                steps = 19
-                            )
-                        }
-
-                        // Gust alert
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            val kmh = (alertGustMs * 3.6).roundToInt()
-                            Text("Böenwarnung ab $alertGustMs m/s ($kmh km/h)", style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = alertGustEnabled,
-                                onCheckedChange = {
-                                    alertGustEnabled = it
-                                    KlimaStore.setAlertGustEnabled(context, it)
-                                }
-                            )
-                        }
-                        if (alertGustEnabled) {
-                            Slider(
-                                value = alertGustMs.toFloat(),
-                                onValueChange = { v ->
-                                    val r = v.roundToInt().coerceIn(8, 30)
-                                    alertGustMs = r
-                                    KlimaStore.setAlertGustThresholdMs(context, r)
-                                },
-                                valueRange = 8f..30f,
-                                steps = 21
-                            )
-                        }
+                        )
+                        val kmh = (alertGustMs * 3.6).roundToInt()
+                        AlertThreshold(
+                            title = "Böenwarnung ab $alertGustMs m/s ($kmh km/h)",
+                            icon = Icons.Default.Air,
+                            enabled = alertGustEnabled,
+                            onEnabledChange = {
+                                alertGustEnabled = it
+                                KlimaStore.setAlertGustEnabled(context, it)
+                            },
+                            value = alertGustMs,
+                            range = 8..30,
+                            onChange = {
+                                alertGustMs = it
+                                KlimaStore.setAlertGustThresholdMs(context, it)
+                            }
+                        )
                     }
                 }
                         }
@@ -5518,7 +4874,7 @@ fun InfoScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tabs = listOf("Klimanetz & Links", "Detaillierte Anleitung")
+    val tabs = listOf("Klimanetz & Links", "Anleitung")
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     var includePreReleases by remember { mutableStateOf(KlimaStore.isIncludePreReleases(context)) }
     val appVersion = remember { AppUpdater.currentVersionName(context) }
@@ -5536,7 +4892,7 @@ fun InfoScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Informationen") },
+                    title = { Text("Informationen", style = MaterialTheme.typography.titleLargeEmphasized) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -5551,38 +4907,37 @@ fun InfoScreen(
             Column(
                 modifier = Modifier
                     .padding(padding)
-                    .fillMaxSize()
+                    .fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = pagerState.currentPage == index,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                            text = { Text(title) }
-                        )
-                    }
-                }
+                ConnectedChoices(
+                    options = tabs,
+                    selection = tabs[pagerState.currentPage],
+                    onSelect = { title -> scope.launch { pagerState.animateScrollToPage(tabs.indexOf(title)) } },
+                    modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) { Text(it) }
 
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
                         .weight(1f)
+                        .widthIn(max = 680.dp)
                         .fillMaxWidth()
                 ) { page ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .navigationBarsPadding()
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (page == 0) {
                             Card(
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
                                 ),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -5667,7 +5022,7 @@ fun InfoScreen(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                 ),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -5799,12 +5154,12 @@ fun InfoScreen(
                             InfoSectionCard(
                                 icon = Icons.Default.LocationOn,
                                 title = "GPS-Position, Standard-Pin & Widget-Pins",
-                                body = "Der blaue Punkt auf der Karte zeigt deine aktuelle GPS-Position (blaue Linien), der rote Pin den manuellen Standard-Standort (rote Linien) und lila nummerierte Pins eigene Standorte einzelner Widgets (lila Linien). Tippe einen Pin oder die Buttons unten rechts an, um direkt heranzuzoomen und den Standort zu verschieben – eigene Widget-Standorte lassen sich dort auch wieder entfernen (zurück auf Standard)."
+                                body = "Der blaue Punkt auf der Karte zeigt deine aktuelle GPS-Position (blaue Linien), der rote Pin den manuellen Standard-Standort (rote Linien) und lila nummerierte Pins eigene Standorte einzelner Widgets (lila Linien). Tippe einen Pin oder das Standort-Symbol unten rechts an, um direkt heranzuzoomen und den Standort zu verschieben – eigene Widget-Standorte lassen sich dort auch wieder entfernen (zurück auf Standard)."
                             )
                             InfoSectionCard(
                                 icon = Icons.Default.Layers,
                                 title = "Farbskala, Farbverlauf & Einhand-Zoom",
-                                body = "Über den Ebenen-Button unter den Einstellungen wechselst du zwischen fester und relativer Farbskala und blendest bei Bedarf das relative Farbverlauf-Overlay (Abweichungen vom Stadtschnitt) ein. Mit Doppeltippen, gedrückt halten und hoch-/runterziehen zoomst du bequem mit einem Finger."
+                                body = "Über das Ebenen-Symbol rechts auf der Karte wechselst du zwischen fester und relativer Farbskala und blendest bei Bedarf das relative Farbverlauf-Overlay (Abweichungen vom Stadtschnitt) ein. Mit Doppeltippen, gedrückt halten und hoch-/runterziehen zoomst du bequem mit einem Finger."
                             )
                             InfoSectionCard(
                                 icon = Icons.Default.PushPin,
@@ -6020,7 +5375,7 @@ private fun InfoSectionCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
@@ -6039,8 +5394,7 @@ private fun InfoSectionCard(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleMediumEmphasized
                 )
             }
             Text(
@@ -6063,7 +5417,7 @@ private fun ExternalLinkCard(
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
@@ -6095,8 +5449,7 @@ private fun ExternalLinkCard(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleMediumEmphasized
                 )
                 Text(
                     text = description,
@@ -6127,27 +5480,67 @@ private fun SettingsToggleItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(0, 1),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+        supportingContent = { Text(description) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) }
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
+        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
     }
+}
+
+@Composable
+private fun AlertThreshold(
+    title: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    value: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit
+) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch, onValueChange = onEnabledChange)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            if (enabled) {
+                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                    SettingsSlider(
+                        value = value.toFloat(),
+                        onValueChange = { onChange(it.roundToInt().coerceIn(range)) },
+                        valueRange = range.first.toFloat()..range.last.toFloat(),
+                        steps = range.last - range.first - 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChangeFinished: (() -> Unit)? = null
+) {
+    // The selected widget or a reset can change the value outside a drag.
+    val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    state.value = value
+    Slider(state = state, onValueChange = onValueChange, onValueChangeFinished = onValueChangeFinished)
 }
 
 @Composable

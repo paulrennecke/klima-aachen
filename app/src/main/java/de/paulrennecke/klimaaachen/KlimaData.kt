@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -441,8 +442,11 @@ object KlimaStore {
         prefs(c).edit().putBoolean("mapGradientOverlayEnabled", enabled).commit()
     }
 
-    fun isDarkMapEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("darkMapEnabled", false)
+    fun isDarkMapEnabled(c: Context): Boolean {
+        val systemDark = c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        return prefs(c).getBoolean("darkMapEnabled", systemDark)
+    }
 
     @SuppressLint("ApplySharedPref")
     fun setDarkMapEnabled(c: Context, enabled: Boolean) {
