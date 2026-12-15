@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -15,7 +14,7 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "de.paulrennecke.klimaaachen"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "de.paulrennecke.klimaaachen"
@@ -56,7 +55,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
 base {
@@ -87,7 +85,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.0.1")
     
     // Compose
-    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
