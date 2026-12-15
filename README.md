@@ -6,11 +6,12 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 
 ## Download & Installation
 
-Die jeweils **neueste Version (Android-APK)** findest du immer direkt hier:
+Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterladen:
 
-👉 **[Neuestes Release herunterladen](https://github.com/paulrennecke/klima-aachen/releases/latest)**
+👉 **[klima-aachen.apk direkt herunterladen (neueste Version)](https://github.com/paulrennecke/klima-aachen/releases/latest/download/klima-aachen.apk)**  
+*(Alternativ: [Alle Releases & Changelog ansehen](https://github.com/paulrennecke/klima-aachen/releases/latest))*
 
-1. Auf der Release-Seite unter **Assets** die `.apk`-Datei herunterladen und auf dem Android-Smartphone öffnen.
+1. Die heruntergeladene `klima-aachen.apk` auf dem Android-Smartphone öffnen.
 2. Falls Android nachfragt, einmalig „Aus dieser Quelle installieren“ erlauben.
 3. Künftige Updates erkennt die App automatisch beim Start (oder über den Update-Button oben rechts in den Einstellungen) und installiert sie direkt aus der App.
 

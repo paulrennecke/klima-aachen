@@ -55,7 +55,19 @@ android {
 }
 
 base {
-    archivesName.set("klima-aachen-v${android.defaultConfig.versionName}")
+    archivesName.set("klima-aachen")
+}
+
+// Also produce a stable filename (klima-aachen.apk) for direct latest-release GitHub download links
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doLast {
+        val releaseDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val builtApk = File(releaseDir, "klima-aachen-release.apk")
+        val stableApk = File(releaseDir, "klima-aachen.apk")
+        if (builtApk.exists()) {
+            builtApk.copyTo(stableApk, overwrite = true)
+        }
+    }
 }
 
 dependencies {
