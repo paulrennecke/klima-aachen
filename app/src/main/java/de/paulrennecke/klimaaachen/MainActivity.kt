@@ -9,7 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -57,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AcUnit
@@ -64,7 +68,6 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
@@ -72,6 +75,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -311,6 +315,41 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                var lastRefreshMs by remember { mutableLongStateOf(KlimaStore.updated(this@MainActivity)) }
+                var isRefreshingStations by remember { mutableStateOf(false) }
+
+                fun refreshStations(manual: Boolean = false) {
+                    if (isRefreshingStations) return
+                    scope.launch {
+                        isRefreshingStations = true
+                        try {
+                            val ref = gpsLocation ?: manualLocation
+                            val fetched = KlimaApi.getAllStations(this@MainActivity, ref.latitude, ref.longitude)
+                            if (fetched.isNotEmpty()) {
+                                stations = fetched
+                                selectedStation = selectedStation?.let { current ->
+                                    fetched.find { it.name == current.name } ?: current
+                                }
+                                if (manual) KlimaApi.invalidateHistoryCache()
+                                KlimaStore.saveAllStations(this@MainActivity, fetched)
+                                lastRefreshMs = System.currentTimeMillis()
+                                SensorWidget.syncAndUpdateAll(this@MainActivity)
+                            }
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                            if (manual) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Aktualisierung fehlgeschlagen: ${e.localizedMessage ?: "Fehler"}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } finally {
+                            isRefreshingStations = false
+                        }
+                    }
+                }
+
                 // Silent background update check on app start; only notify when a newer release exists
                 LaunchedEffect(Unit) {
                     when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
@@ -331,6 +370,9 @@ class MainActivity : ComponentActivity() {
                             val targetId = editingTargetWidgetId
                             if (targetId != null && targetId !in currentIds) {
                                 editingTargetWidgetId = null
+                            }
+                            if (System.currentTimeMillis() - lastRefreshMs > 5L * 60L * 1000L) {
+                                refreshStations(manual = false)
                             }
                         }
                     }
@@ -409,20 +451,7 @@ class MainActivity : ComponentActivity() {
 
                 // Fetch all stations once on startup and keep widget data fresh
                 LaunchedEffect(Unit) {
-                    try {
-                        val ref = gpsLocation ?: manualLocation
-                        val fetched = KlimaApi.getAllStations(this@MainActivity, ref.latitude, ref.longitude)
-                        if (fetched.isNotEmpty()) {
-                            stations = fetched
-                            selectedStation = selectedStation?.let { current ->
-                                fetched.find { it.name == current.name } ?: current
-                            }
-                            KlimaStore.saveAllStations(this@MainActivity, fetched)
-                            SensorWidget.syncAndUpdateAll(this@MainActivity)
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
+                    refreshStations(manual = false)
                 }
 
                 // Automatically fetch GPS location on startup and when permissions are granted
@@ -923,32 +952,83 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Compact OpenStreetMap attribution (ODbL)
-                        Box(
+                        // Bottom-center: compact refresh/status pill + OpenStreetMap attribution (ODbL)
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-                                .clickable {
-                                    runCatching {
-                                        startActivity(
-                                            Intent(
-                                                Intent.ACTION_VIEW,
-                                                "https://www.openstreetmap.org/copyright".toUri()
+                                .padding(bottom = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (!isEditingLocation) {
+                                val standLabel = remember(lastRefreshMs) {
+                                    if (lastRefreshMs > 0L) {
+                                        "Stand ${SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(lastRefreshMs))}"
+                                    } else {
+                                        "Aktualisieren"
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = mapButtonContainer.copy(alpha = 0.88f),
+                                    tonalElevation = 2.dp,
+                                    shadowElevation = 2.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable { refreshStations(manual = true) }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (isRefreshingStations) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(11.dp),
+                                                strokeWidth = 1.6.dp,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = "Daten aktualisieren",
+                                                tint = mapButtonContent.copy(alpha = 0.78f),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isRefreshingStations) "Aktualisiere …" else standLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = mapButtonContent.copy(alpha = 0.85f),
+                                            maxLines = 1
                                         )
                                     }
                                 }
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "© OpenStreetMap",
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                maxLines = 1
-                            )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                                    .clickable {
+                                        runCatching {
+                                            startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    "https://www.openstreetmap.org/copyright".toUri()
+                                                )
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "© OpenStreetMap",
+                                    fontSize = 9.sp,
+                                    lineHeight = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    maxLines = 1
+                                )
+                            }
                         }
 
                         // Centered movable pin & manual-location banner while positioning pin (global or per-widget)
@@ -1201,6 +1281,8 @@ class MainActivity : ComponentActivity() {
 
                 if (showInfo) {
                     InfoScreen(
+                        isCheckingUpdate = isCheckingUpdate,
+                        onCheckForUpdate = { checkForUpdatesManually() },
                         onBack = { showInfo = false }
                     )
                 }
@@ -2174,6 +2256,7 @@ private fun OsmMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isDarkMap = isSystemInDarkTheme()
     val latestOnCenterChanged by rememberUpdatedState(onCenterChanged)
     val latestOnStationClick by rememberUpdatedState(onStationClick)
     val latestOnManualPinClick by rememberUpdatedState(onManualPinClick)
@@ -2204,7 +2287,9 @@ private fun OsmMapView(
             tileProvider.tileCache.protectedTileComputers.add(MapTileAreaZoomComputer(-2))
             tileProvider.tileCache.setAutoEnsureCapacity(true)
             tileProvider.tileCache.setStressedMemory(false)
-            overlayManager.tilesOverlay = SmoothTilesOverlay(tileProvider, context)
+            overlayManager.tilesOverlay = SmoothTilesOverlay(tileProvider, context).apply {
+                setDarkMode(isDarkMap)
+            }
             setMultiTouchControls(true)
             controller.setZoom(14.0)
             controller.setCenter(initialCenter)
@@ -2216,6 +2301,11 @@ private fun OsmMapView(
             overlays.add(doubleTapDragZoomOverlay)
             onMapReady(this)
         }
+    }
+
+    LaunchedEffect(isDarkMap) {
+        (mapView.overlayManager.tilesOverlay as? SmoothTilesOverlay)?.setDarkMode(isDarkMap)
+        mapView.invalidate()
     }
 
     DisposableEffect(mapView, lifecycleOwner) {
@@ -2315,15 +2405,45 @@ private fun OsmMapView(
             val textBounds = Rect()
             paint.getTextBounds(text, 0, text.length, textBounds)
 
-            val size = (radius * 2).toInt()
+            val showWindArrow = (mapMetric == MapMetric.WIND || mapMetric == MapMetric.GUST) && s.windDirDeg != null
+            val arrowPad = if (showWindArrow) 16f else 0f
+            val center = radius + arrowPad
+            val size = (center * 2f).toInt()
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
 
-            canvas.drawCircle(radius, radius, radius - 4f, bgPaint)
-            canvas.drawCircle(radius, radius, radius - 4f, outlinePaint)
+            // Wind direction pointer showing where the wind is blowing TO (meteorological windDirDeg + 180°)
+            if (showWindArrow) {
+                val blowingDeg = ((s.windDirDeg!! + 180.0) % 360.0).toFloat()
+                canvas.save()
+                canvas.rotate(blowingDeg, center, center)
+                val arrowPath = Path().apply {
+                    moveTo(center, center - radius - 13f)
+                    lineTo(center - 10f, center - radius + 3f)
+                    lineTo(center + 10f, center - radius + 3f)
+                    close()
+                }
+                val arrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = finalBgColor
+                    alpha = if (stale) 195 else 255
+                    style = Paint.Style.FILL
+                }
+                val arrowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = android.graphics.Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                    strokeJoin = Paint.Join.ROUND
+                }
+                canvas.drawPath(arrowPath, arrowFillPaint)
+                canvas.drawPath(arrowPath, arrowStrokePaint)
+                canvas.restore()
+            }
+
+            canvas.drawCircle(center, center, radius - 4f, bgPaint)
+            canvas.drawCircle(center, center, radius - 4f, outlinePaint)
 
             val yOffset = textBounds.height() / 2f - textBounds.bottom
-            canvas.drawText(text, radius, radius + yOffset, paint)
+            canvas.drawText(text, center, center + yOffset, paint)
 
             marker.icon = BitmapDrawable(context.resources, bitmap)
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -2760,6 +2880,7 @@ private fun ExtremeQuickCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StationDetails(
     station: Sensor,
@@ -2776,11 +2897,12 @@ fun StationDetails(
     var show30Days by remember(station.name) { mutableStateOf(false) }
     var selectedMetric by remember(station.name) { mutableStateOf(ChartMetric.TEMPERATURE) }
 
-    // 2-station comparison state
-    var compareStation by remember(station.name) { mutableStateOf<Sensor?>(null) }
-    var compareMenuExpanded by remember(station.name) { mutableStateOf(false) }
-    var compareHistory24h by remember(station.name, compareStation?.name) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
-    var compareHistory30d by remember(station.name, compareStation?.name) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    // Multi-station comparison state (supports stations + "Ø Stadt Aachen"; cached per key)
+    var compareTargets by remember(station.name) { mutableStateOf<List<CompareTarget>>(emptyList()) }
+    var showCompareDialog by remember(station.name) { mutableStateOf(false) }
+    val compareHistories24h = remember(station.name) { mutableStateMapOf<String, List<HistoryEntry>>() }
+    val compareHistories30d = remember(station.name) { mutableStateMapOf<String, List<HistoryEntry>>() }
+    val loadingCompareKeys = remember(station.name) { mutableStateMapOf<String, Boolean>() }
 
     val distanceKm = remember(station, referenceLocation) {
         KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, station.lat, station.lon)
@@ -2788,15 +2910,28 @@ fun StationDetails(
 
     val isStale = remember(station) { station.isStale() }
     val stationTrend = stationTrends[station.name]
+    val feelsLikeTemp = remember(station.temperature, station.humidity, station.windSpeed) {
+        calculateFeelsLikeC(station.temperature, station.humidity, station.windSpeed)
+    }
+    val dewPointTemp = remember(station.temperature, station.humidity) {
+        calculateDewPointC(station.temperature, station.humidity)
+    }
 
-    // City average temperature across fresh Aachen stations for heat-island delta badge
-    val cityAvgTemp = remember(allStations) {
+    // City average temperature + coldest/warmest across fresh Aachen stations
+    val freshStations = remember(allStations) {
         val now = System.currentTimeMillis()
-        allStations.filter { !it.isStale(now) }
-            .ifEmpty { allStations }
-            .mapNotNull { it.temperature }
-            .takeIf { it.isNotEmpty() }
-            ?.average()
+        allStations.filter { !it.isStale(now) }.ifEmpty { allStations }
+    }
+    val cityAvgTemp = remember(freshStations) {
+        freshStations.mapNotNull { it.temperature }.takeIf { it.isNotEmpty() }?.average()
+    }
+    val coldestOtherStation = remember(freshStations, station.name) {
+        freshStations.filter { it.name != station.name && it.temperature != null }
+            .minByOrNull { it.temperature!! }
+    }
+    val warmestOtherStation = remember(freshStations, station.name) {
+        freshStations.filter { it.name != station.name && it.temperature != null }
+            .maxByOrNull { it.temperature!! }
     }
     val cityDelta = if (station.temperature != null && cityAvgTemp != null) {
         station.temperature - cityAvgTemp
@@ -2814,14 +2949,20 @@ fun StationDetails(
         isLoadingHistory = false
     }
 
-    LaunchedEffect(compareStation?.name) {
-        val target = compareStation
-        if (target == null) {
-            compareHistory24h = emptyList()
-            compareHistory30d = emptyList()
-        } else {
-            compareHistory24h = try { KlimaApi.getHistory(target.name) } catch (_: Exception) { emptyList() }
-            compareHistory30d = try { KlimaApi.getHistory30Days(target.name) } catch (_: Exception) { emptyList() }
+    LaunchedEffect(compareTargets) {
+        compareTargets.forEach { target ->
+            val key = target.key
+            if (key !in compareHistories24h && loadingCompareKeys[key] != true) {
+                launch {
+                    loadingCompareKeys[key] = true
+                    try {
+                        compareHistories24h[key] = try { KlimaApi.getHistory(key) } catch (_: Exception) { emptyList() }
+                        compareHistories30d[key] = try { KlimaApi.getHistory30Days(key) } catch (_: Exception) { emptyList() }
+                    } finally {
+                        loadingCompareKeys.remove(key)
+                    }
+                }
+            }
         }
     }
 
@@ -2994,10 +3135,26 @@ fun StationDetails(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MetricTile(
+                        label = "Gefühlt",
+                        value = "${formatNum(feelsLikeTemp, 1)} °C",
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
+                        label = "Taupunkt",
+                        value = "${formatNum(dewPointTemp, 1)} °C",
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
                         label = "Feuchtigkeit",
                         value = "${formatNum(station.humidity, 1)} %",
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     MetricTile(
                         label = "Luftdruck",
                         value = "${formatNum(station.pressure, 0)} hPa",
@@ -3008,6 +3165,7 @@ fun StationDetails(
                         value = "${formatNum(station.solarRadiation, 0)} W/m²",
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.weight(1f))
                 }
 
                 if (helixTime != null) {
@@ -3161,56 +3319,30 @@ fun StationDetails(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box {
-                        FilterChip(
-                            selected = compareStation != null,
-                            onClick = { compareMenuExpanded = true },
-                            label = {
-                                Text(
-                                    text = compareStation?.name ?: "Vergleich",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 100.dp)
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.CompareArrows,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        )
-                        DropdownMenu(
-                            expanded = compareMenuExpanded,
-                            onDismissRequest = { compareMenuExpanded = false },
-                            modifier = Modifier.heightIn(max = 320.dp)
-                        ) {
-                            if (compareStation != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Vergleich ausblenden", fontWeight = FontWeight.SemiBold) },
-                                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
-                                    onClick = {
-                                        compareStation = null
-                                        compareMenuExpanded = false
-                                    }
-                                )
-                                HorizontalDivider()
-                            }
-                            compareCandidates.forEach { candidate ->
-                                DropdownMenuItem(
-                                    text = {
-                                        val prefix = if (candidate.isPinned) "📌 " else ""
-                                        Text("$prefix${candidate.name}")
-                                    },
-                                    onClick = {
-                                        compareStation = candidate
-                                        compareMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
+                    val compareChipLabel = when (compareTargets.size) {
+                        0 -> "Vergleich"
+                        1 -> compareTargets.first().label
+                        else -> "Vergleich (${compareTargets.size})"
                     }
+                    FilterChip(
+                        selected = compareTargets.isNotEmpty(),
+                        onClick = { showCompareDialog = true },
+                        label = {
+                            Text(
+                                text = compareChipLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 112.dp)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
 
                     FilterChip(
                         selected = !show30Days,
@@ -3225,16 +3357,23 @@ fun StationDetails(
                 }
             }
 
-            if (compareStation != null) {
-                Row(
+            if (compareTargets.isNotEmpty()) {
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                         )
@@ -3242,24 +3381,55 @@ fun StationDetails(
                         Text(
                             text = station.name,
                             style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                    compareTargets.forEachIndexed { idx, comp ->
+                        val seriesColor = COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.size]
+                        val isCompLoading = loadingCompareKeys[comp.key] == true
+                        Row(
                             modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFB8C00))
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = compareStation!!.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                .clickable {
+                                    compareTargets = compareTargets.filterNot { it.key == comp.key }
+                                }
+                                .padding(start = 8.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isCompLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(10.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = seriesColor
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(seriesColor)
+                                )
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = comp.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 135.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "${comp.label} entfernen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3278,7 +3448,14 @@ fun StationDetails(
             }
 
             val activeHistory = if (show30Days) history30d else history24h
-            val activeCompareHistory = if (show30Days) compareHistory30d else compareHistory24h
+            val activeCompareSeries = compareTargets.mapIndexed { idx, comp ->
+                val entriesMap = if (show30Days) compareHistories30d else compareHistories24h
+                CompareChartSeries(
+                    stationName = comp.label,
+                    color = COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.size],
+                    entries = entriesMap[comp.key].orEmpty()
+                )
+            }
             if (isLoadingHistory) {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(200.dp),
@@ -3292,11 +3469,167 @@ fun StationDetails(
                     metric = selectedMetric,
                     is30Days = show30Days,
                     stationName = station.name,
-                    compareEntries = activeCompareHistory,
-                    compareStationName = compareStation?.name
+                    compareSeries = activeCompareSeries
                 )
             }
         }
+    }
+
+    if (showCompareDialog) {
+        var compareQuery by remember { mutableStateOf("") }
+        val filteredCandidates = remember(compareCandidates, compareQuery) {
+            val q = compareQuery.trim().lowercase(Locale.GERMANY)
+            if (q.isEmpty()) compareCandidates
+            else compareCandidates.filter { it.name.lowercase(Locale.GERMANY).contains(q) }
+        }
+        val cityAvgTarget = CompareTarget(KlimaApi.CITY_AVERAGE_KEY, "Ø Stadt Aachen")
+        fun toggleTarget(t: CompareTarget) {
+            compareTargets = if (compareTargets.any { it.key == t.key }) {
+                compareTargets.filterNot { it.key == t.key }
+            } else {
+                compareTargets + t
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showCompareDialog = false },
+            title = { Text("Stationen vergleichen") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = compareQuery,
+                        onValueChange = { compareQuery = it },
+                        placeholder = { Text("Station suchen …") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = if (compareQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { compareQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Suche leeren")
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = compareTargets.any { it.key == cityAvgTarget.key },
+                            onClick = { toggleTarget(cityAvgTarget) },
+                            label = { Text("Ø Stadt Aachen") }
+                        )
+                        coldestOtherStation?.let { c ->
+                            val t = CompareTarget(c.name, c.name)
+                            FilterChip(
+                                selected = compareTargets.any { it.key == t.key },
+                                onClick = { toggleTarget(t) },
+                                label = { Text("Kühlste (${formatNum(c.temperature, 1)}°)") }
+                            )
+                        }
+                        warmestOtherStation?.let { w ->
+                            val t = CompareTarget(w.name, w.name)
+                            FilterChip(
+                                selected = compareTargets.any { it.key == t.key },
+                                onClick = { toggleTarget(t) },
+                                label = { Text("Wärmste (${formatNum(w.temperature, 1)}°)") }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(filteredCandidates, key = { it.name }) { candidate ->
+                            val selectedIdx = compareTargets.indexOfFirst { it.key == candidate.name }
+                            val isSelected = selectedIdx >= 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        toggleTarget(CompareTarget(candidate.name, candidate.name))
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(COMPARE_SERIES_COLORS[selectedIdx % COMPARE_SERIES_COLORS.size]),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .border(
+                                                width = 1.5.dp,
+                                                color = MaterialTheme.colorScheme.outline,
+                                                shape = CircleShape
+                                            )
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = (if (candidate.isPinned) "📌 " else "") + candidate.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                candidate.temperature?.let { temp ->
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${formatNum(temp, 1)}°",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showCompareDialog = false }) {
+                    Text("Fertig")
+                }
+            },
+            dismissButton = if (compareTargets.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = {
+                            compareTargets = emptyList()
+                            showCompareDialog = false
+                        }
+                    ) {
+                        Text("Alle entfernen")
+                    }
+                }
+            } else null
+        )
     }
 }
 
@@ -3323,14 +3656,41 @@ private fun MetricTile(
     }
 }
 
+private data class CompareTarget(
+    val key: String,
+    val label: String
+)
+
+private val COMPARE_SERIES_COLORS = listOf(
+    Color(0xFFFB8C00), // Orange
+    Color(0xFF00897B), // Teal
+    Color(0xFF8E24AA), // Purple
+    Color(0xFFE53935), // Red
+    Color(0xFF3949AB), // Indigo
+    Color(0xFF43A047)  // Green
+)
+
+private data class CompareChartSeries(
+    val stationName: String,
+    val color: Color,
+    val entries: List<HistoryEntry>
+)
+
+private data class PreparedCompareSeries(
+    val stationName: String,
+    val color: Color,
+    val points: List<Pair<HistoryEntry, Double>>,
+    val byTime: Map<Long, Double>
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InteractiveClimateChart(
     entries: List<HistoryEntry>,
     metric: ChartMetric,
     is30Days: Boolean,
     stationName: String = "",
-    compareEntries: List<HistoryEntry> = emptyList(),
-    compareStationName: String? = null
+    compareSeries: List<CompareChartSeries> = emptyList()
 ) {
     val validPoints = remember(entries, metric) {
         entries.mapNotNull { entry ->
@@ -3338,15 +3698,22 @@ private fun InteractiveClimateChart(
             entry to v
         }
     }
-    val comparePoints = remember(compareEntries, metric) {
-        compareEntries.mapNotNull { entry ->
-            val v = metric.extractor(entry) ?: return@mapNotNull null
-            entry to v
+    val preparedCompares = remember(compareSeries, metric) {
+        compareSeries.mapNotNull { series ->
+            val pts = series.entries.mapNotNull { entry ->
+                val v = metric.extractor(entry) ?: return@mapNotNull null
+                entry to v
+            }
+            if (pts.isEmpty()) return@mapNotNull null
+            PreparedCompareSeries(
+                stationName = series.stationName,
+                color = series.color,
+                points = pts,
+                byTime = pts.associate { (e, v) -> e.time to v }
+            )
         }
     }
-    val compareByTime = remember(comparePoints) {
-        comparePoints.associate { (e, v) -> e.time to v }
-    }
+    val hasCompares = preparedCompares.isNotEmpty()
 
     var selectedIndex by remember(validPoints) { mutableStateOf<Int?>(null) }
 
@@ -3367,16 +3734,18 @@ private fun InteractiveClimateChart(
         return
     }
 
-    val allYValues = remember(validPoints, comparePoints, metric) {
+    val allYValues = remember(validPoints, preparedCompares, metric) {
         buildList {
             validPoints.forEach { (e, v) ->
                 add(v)
-                if (metric == ChartMetric.TEMPERATURE && comparePoints.isEmpty()) {
+                if (metric == ChartMetric.TEMPERATURE && !hasCompares) {
                     e.tempMin?.let { add(it) }
                     e.tempMax?.let { add(it) }
                 }
             }
-            comparePoints.forEach { (_, v) -> add(v) }
+            preparedCompares.forEach { series ->
+                series.points.forEach { (_, v) -> add(v) }
+            }
         }
     }
     val rawMin = allYValues.minOrNull() ?: 0.0
@@ -3387,7 +3756,6 @@ private fun InteractiveClimateChart(
     val spanY = (maxY - minY).coerceAtLeast(0.5)
 
     val lineColor = MaterialTheme.colorScheme.primary
-    val compareLineColor = Color(0xFFFB8C00)
     val bandColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     val cursorColor = MaterialTheme.colorScheme.secondary
@@ -3397,7 +3765,7 @@ private fun InteractiveClimateChart(
     val maxTime = validPoints.last().first.time
     val timeSpan = (maxTime - minTime).coerceAtLeast(1L)
 
-    // Fixed-height selected-value callout or summary bar (no layout jump on tap/drag)
+    // Selected-value callout or summary bar (expands cleanly for multi-station values)
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (selectedIndex != null) {
@@ -3407,12 +3775,13 @@ private fun InteractiveClimateChart(
             }
         ),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().height(60.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
     ) {
         val sel = selectedIndex?.let { validPoints.getOrNull(it) }
         if (sel != null) {
             val (entry, value) = sel
-            val compareVal = compareByTime[entry.time]
             val timeFmt = if (is30Days) {
                 SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).apply {
                     timeZone = TimeZone.getTimeZone("UTC")
@@ -3421,35 +3790,93 @@ private fun InteractiveClimateChart(
                 SimpleDateFormat("dd.MM., HH:mm 'Uhr'", Locale.GERMANY)
             }
             val timeLabel = timeFmt.format(Date(entry.time))
-            val extra = if (compareStationName != null && compareVal != null) {
-                val diff = value - compareVal
-                val sign = if (diff >= 0) "+" else ""
-                "$compareStationName: ${formatNum(compareVal, metric.decimals)} ${metric.unit} (Δ $sign${formatNum(diff, metric.decimals)})"
-            } else {
-                when (metric) {
-                    ChartMetric.TEMPERATURE -> {
-                        if (entry.tempMin != null && entry.tempMax != null) {
-                            "Min ${formatNum(entry.tempMin, 1)}° · Max ${formatNum(entry.tempMax, 1)}°"
-                        } else null
-                    }
-                    ChartMetric.WIND -> entry.gust?.let { "Böen ${formatNum(it, 1)} m/s" }
-                    else -> null
-                }
+            val compareValuesAtTime = preparedCompares.mapNotNull { series ->
+                val cv = series.byTime[entry.time] ?: return@mapNotNull null
+                Triple(series.stationName, series.color, cv)
             }
 
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
                         text = timeLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${formatNum(value, metric.decimals)} ${metric.unit}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+
+                if (compareValuesAtTime.size == 1) {
+                    val (cName, cColor, cVal) = compareValuesAtTime.first()
+                    val diff = value - cVal
+                    val sign = if (diff >= 0) "+" else ""
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(cColor)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "$cName: ${formatNum(cVal, metric.decimals)} ${metric.unit} (Δ $sign${formatNum(diff, metric.decimals)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (compareValuesAtTime.size > 1) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        compareValuesAtTime.forEach { (cName, cColor, cVal) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(cColor)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "$cName: ${formatNum(cVal, metric.decimals)} ${metric.unit}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val extra = when (metric) {
+                        ChartMetric.TEMPERATURE -> {
+                            if (entry.tempMin != null && entry.tempMax != null) {
+                                "Min ${formatNum(entry.tempMin, 1)}° · Max ${formatNum(entry.tempMax, 1)}°"
+                            } else null
+                        }
+                        ChartMetric.WIND -> entry.gust?.let { "Böen ${formatNum(it, 1)} m/s" }
+                        else -> null
+                    }
                     if (extra != null) {
                         Text(
                             text = extra,
@@ -3460,54 +3887,85 @@ private fun InteractiveClimateChart(
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${formatNum(value, metric.decimals)} ${metric.unit}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
             }
         } else {
             val periodMin = validPoints.minOf { it.second }
             val periodMax = validPoints.maxOf { it.second }
             val periodAvg = validPoints.map { it.second }.average()
-            val compareAvg = comparePoints.takeIf { it.isNotEmpty() }?.map { it.second }?.average()
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
                         text = "Tippen oder wischen für Einzelwerte",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Ø ${formatNum(periodAvg, metric.decimals)} ${metric.unit}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (preparedCompares.size == 1) {
+                    val c = preparedCompares.first()
+                    val cAvg = c.points.map { it.second }.average()
+                    val diff = periodAvg - cAvg
+                    val sign = if (diff >= 0) "+" else ""
+                    Text(
+                        text = "$stationName Ø ${formatNum(periodAvg, metric.decimals)} vs. ${c.stationName} Ø ${formatNum(cAvg, metric.decimals)} ($sign${formatNum(diff, metric.decimals)})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subtitle = if (compareStationName != null && compareAvg != null) {
-                        val diff = periodAvg - compareAvg
-                        val sign = if (diff >= 0) "+" else ""
-                        "$stationName Ø ${formatNum(periodAvg, metric.decimals)} vs. $compareStationName Ø ${formatNum(compareAvg, metric.decimals)} ($sign${formatNum(diff, metric.decimals)})"
-                    } else {
-                        "Min ${formatNum(periodMin, metric.decimals)} · Max ${formatNum(periodMax, metric.decimals)} ${metric.unit}"
+                } else if (preparedCompares.size > 1) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        preparedCompares.forEach { c ->
+                            val cAvg = c.points.map { it.second }.average()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(c.color)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "${c.stationName} Ø ${formatNum(cAvg, metric.decimals)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
+                } else {
                     Text(
-                        text = subtitle,
+                        text = "Min ${formatNum(periodMin, metric.decimals)} · Max ${formatNum(periodMax, metric.decimals)} ${metric.unit}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Ø ${formatNum(periodAvg, metric.decimals)} ${metric.unit}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -3555,7 +4013,8 @@ private fun InteractiveClimateChart(
                     .padding(vertical = 8.dp)
                     .pointerInput(validPoints) {
                         detectTapGestures { offset ->
-                            selectedIndex = pickIndex(offset.x, size.width.toFloat())
+                            val idx = pickIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == idx) null else idx
                         }
                     }
                     .pointerInput(validPoints) {
@@ -3594,8 +4053,8 @@ private fun InteractiveClimateChart(
                     )
                 }
 
-                // Min-Max range band for Temperature (when not comparing two stations)
-                if (metric == ChartMetric.TEMPERATURE && validPoints.size > 1 && comparePoints.isEmpty()) {
+                // Min-Max range band for Temperature (when not comparing stations)
+                if (metric == ChartMetric.TEMPERATURE && validPoints.size > 1 && !hasCompares) {
                     val hasRange = validPoints.any { (e, _) -> e.tempMin != null && e.tempMax != null }
                     if (hasRange) {
                         val bandPath = ComposePath().apply {
@@ -3614,23 +4073,32 @@ private fun InteractiveClimateChart(
                     }
                 }
 
-                // Comparison Station Curve (aligned on timestamp axis)
-                if (comparePoints.size > 1) {
-                    val compPath = ComposePath()
-                    comparePoints.forEachIndexed { idx, (e, v) ->
-                        val x = xForTime(e.time)
-                        val y = yFor(v)
-                        if (idx == 0) compPath.moveTo(x, y) else compPath.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = compPath,
-                        color = compareLineColor,
-                        style = Stroke(
-                            width = 2.2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
+                // Comparison Station Curves (aligned on timestamp axis)
+                preparedCompares.forEach { series ->
+                    if (series.points.size > 1) {
+                        val compPath = ComposePath()
+                        series.points.forEachIndexed { idx, (e, v) ->
+                            val x = xForTime(e.time)
+                            val y = yFor(v)
+                            if (idx == 0) compPath.moveTo(x, y) else compPath.lineTo(x, y)
+                        }
+                        drawPath(
+                            path = compPath,
+                            color = series.color,
+                            style = Stroke(
+                                width = 2.1.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
-                    )
+                    } else if (series.points.size == 1) {
+                        val (e, v) = series.points.first()
+                        drawCircle(
+                            color = series.color,
+                            radius = 3.5.dp.toPx(),
+                            center = Offset(xForTime(e.time), yFor(v))
+                        )
+                    }
                 }
 
                 // Area gradient fill + main station line
@@ -3654,7 +4122,7 @@ private fun InteractiveClimateChart(
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(lineColor.copy(alpha = if (comparePoints.isEmpty()) 0.28f else 0.14f), Color.Transparent),
+                            colors = listOf(lineColor.copy(alpha = if (!hasCompares) 0.28f else 0.12f), Color.Transparent),
                             startY = 0f,
                             endY = h
                         )
@@ -3676,7 +4144,7 @@ private fun InteractiveClimateChart(
                     )
                 }
 
-                // Selected point cursor & highlight markers (both primary and comparison)
+                // Selected point cursor & highlight markers (primary + all compared stations)
                 val selIdx = selectedIndex
                 if (selIdx != null && selIdx in validPoints.indices) {
                     val selEntry = validPoints[selIdx].first
@@ -3690,11 +4158,13 @@ private fun InteractiveClimateChart(
                         strokeWidth = 1.5.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                     )
-                    compareByTime[selEntry.time]?.let { cv ->
-                        val cy = yFor(cv)
-                        drawCircle(color = compareLineColor.copy(alpha = 0.25f), radius = 9.dp.toPx(), center = Offset(sx, cy))
-                        drawCircle(color = compareLineColor, radius = 5.dp.toPx(), center = Offset(sx, cy))
-                        drawCircle(color = dotCenterColor, radius = 2.2.dp.toPx(), center = Offset(sx, cy))
+                    preparedCompares.forEach { series ->
+                        series.byTime[selEntry.time]?.let { cv ->
+                            val cy = yFor(cv)
+                            drawCircle(color = series.color.copy(alpha = 0.25f), radius = 8.5.dp.toPx(), center = Offset(sx, cy))
+                            drawCircle(color = series.color, radius = 4.5.dp.toPx(), center = Offset(sx, cy))
+                            drawCircle(color = dotCenterColor, radius = 2.dp.toPx(), center = Offset(sx, cy))
+                        }
                     }
                     drawCircle(
                         color = lineColor.copy(alpha = 0.25f),
@@ -4906,11 +5376,17 @@ private inline fun <T, K, V> List<T>.associateIndexed(transform: (Int, T) -> Pai
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InfoScreen(onBack: () -> Unit) {
+fun InfoScreen(
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tabs = listOf("Klimanetz & Links", "Detaillierte Anleitung")
     val pagerState = rememberPagerState(pageCount = { tabs.size })
+    var includePreReleases by remember { mutableStateOf(KlimaStore.isIncludePreReleases(context)) }
+    val appVersion = remember { AppUpdater.currentVersionName(context) }
 
     fun openExternalUrl(url: String) {
         runCatching {
@@ -5051,6 +5527,98 @@ fun InfoScreen(onBack: () -> Unit) {
                                     openExternalUrl("https://www.openstreetmap.org/copyright")
                                 }
                             )
+
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.SystemUpdate,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = "App-Updates",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Text(
+                                            text = "v$appVersion",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                            Text(
+                                                text = "Vorabversionen (Beta) erhalten",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "Auch Pre-Releases zum Testen neuer Funktionen über GitHub prüfen.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = includePreReleases,
+                                            onCheckedChange = { enabled ->
+                                                includePreReleases = enabled
+                                                KlimaStore.setIncludePreReleases(context, enabled)
+                                            }
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = onCheckForUpdate,
+                                        enabled = !isCheckingUpdate,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (isCheckingUpdate) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Prüfe …")
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Jetzt nach Updates suchen")
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             InfoSectionCard(
                                 icon = Icons.Default.Widgets,
@@ -5102,6 +5670,37 @@ private class SmoothTilesOverlay(
     init {
         loadingBackgroundColor = android.graphics.Color.parseColor("#F2EFE9")
         loadingLineColor = android.graphics.Color.TRANSPARENT
+    }
+
+    /** Applies a hue-preserving dark-map luminance inversion filter when Dark Mode is active. */
+    fun setDarkMode(enabled: Boolean) {
+        if (enabled) {
+            val scale = 0.84f
+            val rW = 0.2126f
+            val gW = 0.7152f
+            val bW = 0.0722f
+            val baseOffset = 255f * scale
+            val matrix = ColorMatrix(
+                floatArrayOf(
+                    (1f - 2f * rW) * scale, (-2f * gW) * scale, (-2f * bW) * scale, 0f, baseOffset + 22f,
+                    (-2f * rW) * scale, (1f - 2f * gW) * scale, (-2f * bW) * scale, 0f, baseOffset + 25f,
+                    (-2f * rW) * scale, (-2f * gW) * scale, (1f - 2f * bW) * scale, 0f, baseOffset + 31f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            val filter = ColorMatrixColorFilter(matrix)
+            setColorFilter(filter)
+            bitmapPaint.colorFilter = filter
+            val darkBg = android.graphics.Color.parseColor("#181C22")
+            fallbackFillPaint.color = darkBg
+            loadingBackgroundColor = darkBg
+        } else {
+            setColorFilter(null)
+            bitmapPaint.colorFilter = null
+            val lightBg = android.graphics.Color.parseColor("#F2EFE9")
+            fallbackFillPaint.color = lightBg
+            loadingBackgroundColor = lightBg
+        }
     }
 
     override fun setViewPort(pCanvas: Canvas?, pProjection: Projection): Boolean {
@@ -5442,7 +6041,9 @@ private fun AppUpdateDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = { Text("Update verfügbar") },
+        title = {
+            Text(if (release.isPreRelease) "Vorabversion verfügbar" else "Update verfügbar")
+        },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -5458,13 +6059,37 @@ private fun AppUpdateDialog(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "v${update.currentVersion} → v${release.versionName}$sizeLabel",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "v${update.currentVersion} → v${release.versionName}$sizeLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (release.isPreRelease) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Beta",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (release.releaseNotes.isNotBlank()) {

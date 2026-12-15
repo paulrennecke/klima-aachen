@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -24,7 +25,8 @@ data class AppReleaseInfo(
     val htmlUrl: String,
     val apkDownloadUrl: String?,
     val apkName: String?,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    val isPreRelease: Boolean = false
 )
 
 sealed class UpdateCheckResult {
@@ -52,8 +54,15 @@ object AppUpdater {
     private const val GITHUB_REPO = "klima-aachen"
     private const val RELEASES_LATEST_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    private const val RELEASES_LIST_URL =
+        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=15"
     private const val UPDATES_SUBDIR = "updates"
     private const val APK_FILENAME = "klima-aachen-update.apk"
+
+    private data class ParsedSemVer(
+        val core: List<Int>,
+        val preRelease: List<String>
+    )
 
     fun currentVersionName(context: Context): String = try {
         val pm = context.packageManager
@@ -71,37 +80,74 @@ object AppUpdater {
     fun normalizeVersion(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V").trim()
 
-    fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-        val remoteParts = parseNumericVersionParts(remoteTag)
-        val currentParts = parseNumericVersionParts(currentVersion)
-        if (remoteParts.isEmpty() || currentParts.isEmpty()) {
-            return normalizeVersion(remoteTag) != normalizeVersion(currentVersion)
+    fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean =
+        compareVersions(remoteTag, currentVersion) > 0
+
+    /**
+     * SemVer 2.0.0 comparator supporting pre-release tags:
+     * e.g. 1.1.0-alpha.1 < 1.1.0-beta.1 < 1.1.0-beta.2 < 1.1.0-rc.1 < 1.1.0
+     */
+    fun compareVersions(a: String, b: String): Int {
+        val va = parseSemVer(a)
+        val vb = parseSemVer(b)
+        if (va == null || vb == null) {
+            return normalizeVersion(a).compareTo(normalizeVersion(b), ignoreCase = true)
         }
-        val maxLen = maxOf(remoteParts.size, currentParts.size)
-        for (i in 0 until maxLen) {
-            val r = remoteParts.getOrElse(i) { 0 }
-            val c = currentParts.getOrElse(i) { 0 }
-            if (r != c) return r > c
+        val maxCore = maxOf(va.core.size, vb.core.size)
+        for (i in 0 until maxCore) {
+            val diff = va.core.getOrElse(i) { 0 }.compareTo(vb.core.getOrElse(i) { 0 })
+            if (diff != 0) return diff
         }
-        return false
+        // Equal core version: a normal release (no pre-release) is newer than any pre-release
+        val aHasPre = va.preRelease.isNotEmpty()
+        val bHasPre = vb.preRelease.isNotEmpty()
+        if (!aHasPre && !bHasPre) return 0
+        if (!aHasPre) return 1
+        if (!bHasPre) return -1
+
+        val minPre = minOf(va.preRelease.size, vb.preRelease.size)
+        for (i in 0 until minPre) {
+            val idA = va.preRelease[i]
+            val idB = vb.preRelease[i]
+            val numA = idA.toIntOrNull()
+            val numB = idB.toIntOrNull()
+            val diff = when {
+                numA != null && numB != null -> numA.compareTo(numB)
+                numA != null -> -1 // numeric identifiers have lower precedence than alphanumeric
+                numB != null -> 1
+                else -> idA.compareTo(idB, ignoreCase = true)
+            }
+            if (diff != 0) return diff
+        }
+        return va.preRelease.size.compareTo(vb.preRelease.size)
     }
 
-    private fun parseNumericVersionParts(raw: String): List<Int> {
-        val core = normalizeVersion(raw)
-            .substringBefore('-')
-            .substringBefore('+')
-            .trim()
-        if (core.isEmpty()) return emptyList()
-        return core.split('.').mapNotNull { segment ->
+    private fun parseSemVer(raw: String): ParsedSemVer? {
+        val clean = normalizeVersion(raw).substringBefore('+').trim()
+        if (clean.isEmpty()) return null
+        val coreStr = clean.substringBefore('-').trim()
+        val preStr = if ('-' in clean) clean.substringAfter('-').trim() else ""
+        val core = coreStr.split('.').mapNotNull { segment ->
             segment.takeWhile { it.isDigit() }.toIntOrNull()
         }
+        if (core.isEmpty()) return null
+        val pre = if (preStr.isEmpty()) {
+            emptyList()
+        } else {
+            preStr.split('.').map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        return ParsedSemVer(core = core, preRelease = pre)
     }
 
-    suspend fun checkForUpdate(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(
+        context: Context,
+        includePreReleases: Boolean = KlimaStore.isIncludePreReleases(context)
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = currentVersionName(context)
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(RELEASES_LATEST_URL).openConnection() as HttpURLConnection).apply {
+            val targetUrl = if (includePreReleases) RELEASES_LIST_URL else RELEASES_LATEST_URL
+            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
@@ -121,13 +167,32 @@ object AppUpdater {
             }
 
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
+            val json = if (includePreReleases) {
+                val array = JSONArray(body)
+                var bestRelease: JSONObject? = null
+                var bestTag: String? = null
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    if (item.optBoolean("draft", false)) continue
+                    val itemTag = item.optString("tag_name", "").trim()
+                    if (itemTag.isEmpty()) continue
+                    if (bestTag == null || compareVersions(itemTag, bestTag) > 0) {
+                        bestRelease = item
+                        bestTag = itemTag
+                    }
+                }
+                bestRelease ?: return@withContext UpdateCheckResult.NoReleaseYet(currentVersion)
+            } else {
+                JSONObject(body)
+            }
+
             val tagName = json.optString("tag_name", "").trim()
             if (tagName.isEmpty()) {
                 return@withContext UpdateCheckResult.NoReleaseYet(currentVersion)
             }
 
             val versionName = normalizeVersion(tagName)
+            val isPreRelease = json.optBoolean("prerelease", false) || versionName.contains('-')
             val title = json.optString("name", "").trim().ifEmpty { tagName }
             val releaseNotes = json.optString("body", "").trim()
             val htmlUrl = json.optString(
@@ -163,7 +228,8 @@ object AppUpdater {
                         htmlUrl = htmlUrl,
                         apkDownloadUrl = apkUrl,
                         apkName = apkName,
-                        apkSizeBytes = apkSize
+                        apkSizeBytes = apkSize,
+                        isPreRelease = isPreRelease
                     )
                 )
             } else {

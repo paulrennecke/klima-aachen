@@ -39,6 +39,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.asin
 import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -114,6 +116,41 @@ fun trendArrow(trend: Int?): String = when {
     trend > 0 -> "↗"
     trend < 0 -> "↘"
     else -> "→"
+}
+
+/** Magnus-Tetens dew point calculation in °C. */
+fun calculateDewPointC(tempC: Double?, humidityPercent: Double?): Double? {
+    if (tempC == null || humidityPercent == null || humidityPercent <= 0.0) return null
+    val rh = humidityPercent.coerceIn(1.0, 100.0)
+    val a = 17.625
+    val b = 243.04
+    val gamma = ln(rh / 100.0) + (a * tempC) / (b + tempC)
+    return (b * gamma) / (a - gamma)
+}
+
+/** Feels-like temperature in °C (NOAA Windchill for <= 10°C with wind, Rothfusz Heat Index for >= 26.7°C & >= 40% RH). */
+fun calculateFeelsLikeC(tempC: Double?, humidityPercent: Double?, windSpeedMs: Double?): Double? {
+    if (tempC == null) return null
+    val windKmh = (windSpeedMs ?: 0.0) * 3.6
+    if (tempC <= 10.0 && windKmh >= 4.8) {
+        val vPow = windKmh.pow(0.16)
+        return 13.12 + 0.6215 * tempC - 11.37 * vPow + 0.3965 * tempC * vPow
+    }
+    if (tempC >= 26.7 && humidityPercent != null && humidityPercent >= 40.0) {
+        val tf = tempC * 9.0 / 5.0 + 32.0
+        val rh = humidityPercent.coerceIn(40.0, 100.0)
+        val hiF = -42.379 +
+            2.04901523 * tf +
+            10.14333127 * rh -
+            0.22475541 * tf * rh -
+            0.00683783 * tf * tf -
+            0.05481717 * rh * rh +
+            0.00122874 * tf * tf * rh +
+            0.00085282 * tf * rh * rh -
+            0.00000199 * tf * tf * rh * rh
+        return (hiF - 32.0) * 5.0 / 9.0
+    }
+    return tempC
 }
 
 data class HistoryEntry(
@@ -402,6 +439,15 @@ object KlimaStore {
     @SuppressLint("ApplySharedPref")
     fun setMapGradientOverlayEnabled(c: Context, enabled: Boolean) {
         prefs(c).edit().putBoolean("mapGradientOverlayEnabled", enabled).commit()
+    }
+
+    // --- In-App Updater ---
+    fun isIncludePreReleases(c: Context): Boolean =
+        prefs(c).getBoolean("includePreReleases", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setIncludePreReleases(c: Context, include: Boolean) {
+        prefs(c).edit().putBoolean("includePreReleases", include).commit()
     }
 
     // --- Per-Widget Instance Configuration (falls back to global defaults) ---
@@ -1006,46 +1052,114 @@ object KlimaApi {
         }.sortedBy { it.distanceKm }
     }
 
-    private fun parseHistoryFeatures(
+    const val CITY_AVERAGE_KEY = "__CITY_AVERAGE__"
+    private const val HISTORY_CACHE_TTL_MS = 5L * 60L * 1000L
+
+    private data class CachedHistoryDataset(
+        val fetchedAtMs: Long,
+        val byStation: Map<String, List<HistoryEntry>>,
+        val cityAverage: List<HistoryEntry>
+    )
+
+    @Volatile
+    private var history24hCache: CachedHistoryDataset? = null
+
+    @Volatile
+    private var history30dCache: CachedHistoryDataset? = null
+
+    private fun parseAllHistoryFeatures(
         obj: JSONObject,
-        stationName: String,
         datePattern: String
-    ): List<HistoryEntry> {
+    ): CachedHistoryDataset {
         val features = obj.getJSONArray("features")
         val sdf = SimpleDateFormat(datePattern, Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
-        return (0 until features.length()).mapNotNull {
-            val f = features.getJSONObject(it)
+        val byStationMutable = HashMap<String, MutableList<HistoryEntry>>()
+        val byTimeMutable = HashMap<Long, MutableList<HistoryEntry>>()
+
+        for (i in 0 until features.length()) {
+            val f = features.getJSONObject(i)
             val p = f.getJSONObject("properties")
-            if (p.optString("stationsname") == stationName && !p.isNull("observedat")) {
-                fun dbl(k: String) = if (!p.has(k) || p.isNull(k)) null else p.getDouble(k)
-                val timeStr = p.getString("observedat")
-                val time = try { sdf.parse(timeStr)?.time } catch (_: Exception) { null }
-                time?.let { t ->
-                    HistoryEntry(
-                        time = t,
-                        temperature = dbl("temperature"),
-                        tempMin = dbl("temperaturemin"),
-                        tempMax = dbl("temperaturemax"),
-                        humidity = dbl("relativehumidity"),
-                        pressure = dbl("atmosphericpressure"),
-                        windSpeed = dbl("windspeed"),
-                        gust = dbl("gustspeed"),
-                        solarRadiation = dbl("solarradiation")
-                    )
+            val name = p.optString("stationsname", "")
+            if (name.isEmpty() || p.isNull("observedat")) continue
+            fun dbl(k: String) = if (!p.has(k) || p.isNull(k)) null else p.getDouble(k)
+            val timeStr = p.getString("observedat")
+            val time = try { sdf.parse(timeStr)?.time } catch (_: Exception) { null } ?: continue
+            val entry = HistoryEntry(
+                time = time,
+                temperature = dbl("temperature"),
+                tempMin = dbl("temperaturemin"),
+                tempMax = dbl("temperaturemax"),
+                humidity = dbl("relativehumidity"),
+                pressure = dbl("atmosphericpressure"),
+                windSpeed = dbl("windspeed"),
+                gust = dbl("gustspeed"),
+                solarRadiation = dbl("solarradiation")
+            )
+            byStationMutable.getOrPut(name) { ArrayList() }.add(entry)
+            byTimeMutable.getOrPut(time) { ArrayList() }.add(entry)
+        }
+
+        val sortedByStation = byStationMutable.mapValues { (_, list) -> list.sortedBy { it.time } }
+        val cityAvg = byTimeMutable.entries
+            .sortedBy { it.key }
+            .map { (time, list) ->
+                fun avgOf(selector: (HistoryEntry) -> Double?): Double? {
+                    val vals = list.mapNotNull(selector)
+                    return if (vals.isEmpty()) null else vals.average()
                 }
-            } else {
-                null
+                HistoryEntry(
+                    time = time,
+                    temperature = avgOf { it.temperature },
+                    tempMin = avgOf { it.tempMin },
+                    tempMax = avgOf { it.tempMax },
+                    humidity = avgOf { it.humidity },
+                    pressure = avgOf { it.pressure },
+                    windSpeed = avgOf { it.windSpeed },
+                    gust = avgOf { it.gust },
+                    solarRadiation = avgOf { it.solarRadiation }
+                )
             }
-        }.sortedBy { it.time }
+
+        return CachedHistoryDataset(
+            fetchedAtMs = System.currentTimeMillis(),
+            byStation = sortedByStation,
+            cityAverage = cityAvg
+        )
     }
 
-    suspend fun getHistory(stationName: String): List<HistoryEntry> =
-        parseHistoryFeatures(fetch(URL_HISTORY), stationName, "yyyy-MM-dd'T'HH:mm:ss'Z'")
+    private suspend fun getHistoryDataset(is30Days: Boolean): CachedHistoryDataset {
+        val now = System.currentTimeMillis()
+        val existing = if (is30Days) history30dCache else history24hCache
+        if (existing != null && (now - existing.fetchedAtMs) < HISTORY_CACHE_TTL_MS) {
+            return existing
+        }
+        val url = if (is30Days) URL_HISTORY_30D else URL_HISTORY
+        val pattern = if (is30Days) "yyyy-MM-dd" else "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        val parsed = parseAllHistoryFeatures(fetch(url), pattern)
+        if (is30Days) {
+            history30dCache = parsed
+        } else {
+            history24hCache = parsed
+        }
+        return parsed
+    }
 
-    suspend fun getHistory30Days(stationName: String): List<HistoryEntry> =
-        parseHistoryFeatures(fetch(URL_HISTORY_30D), stationName, "yyyy-MM-dd")
+    suspend fun getHistory(stationName: String): List<HistoryEntry> {
+        val ds = getHistoryDataset(is30Days = false)
+        return if (stationName == CITY_AVERAGE_KEY) ds.cityAverage else ds.byStation[stationName].orEmpty()
+    }
+
+    suspend fun getHistory30Days(stationName: String): List<HistoryEntry> {
+        val ds = getHistoryDataset(is30Days = true)
+        return if (stationName == CITY_AVERAGE_KEY) ds.cityAverage else ds.byStation[stationName].orEmpty()
+    }
+
+    fun invalidateHistoryCache() {
+        history24hCache = null
+        history30dCache = null
+    }
 }
 
 object LocationHelper {

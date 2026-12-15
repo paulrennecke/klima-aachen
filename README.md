@@ -18,14 +18,15 @@ Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterlade
 ## Funktionen
 
 - **Interaktive Live-Karte (OpenStreetMap / osmdroid)**
-  - Anzeige aller aktiven Klimastationen im Stadtgebiet Aachen mit vollen Nachkommastellen für **Temperatur**, **Wind**, **Böen**, **Luftfeuchtigkeit** und **Sonneneinstrahlung**.
+  - Anzeige aller aktiven Klimastationen im Stadtgebiet Aachen mit vollen Nachkommastellen für **Temperatur**, **Wind**, **Böen**, **Luftfeuchtigkeit** und **Sonneneinstrahlung** – inkl. **Windrichtungs-Pfeilen** im Wind-/Böen-Modus.
+  - **Automatischer Dark-Mode-Kartenstil** bei aktivem System-Dark-Mode (farbtonerhaltend).
   - **Feste & relative Farbskala** inkl. kompakter Skala-Legende (ein- und ausklappbar über den Ebenen-Button unter den Einstellungen).
   - **Relatives Farbverlauf-Overlay:** Lokal per IDW interpolierte Heatmap der aktuellen Abweichungen vom Aachener Stadtschnitt (angelehnt an den Umweltzwilling Aachen) für alle fünf Metriken.
   - **Standorte & Verbindungen:** Blauer GPS-Punkt (blaue Linien), roter manueller Standard-Pin (rote Linien) und lila nummerierte Einzel-Pins für individuelle Widgets (lila Linien) – alle direkt auf der Karte antipp- und verschiebbar.
-  - **Einhand-Zoom** wie in Google Maps (Doppeltippen, gedrückt halten und hoch-/runterziehen).
+  - **Auto-Refresh & Stand-Anzeige** direkt auf der Karte sowie **Einhand-Zoom** wie in Google Maps (Doppeltippen, gedrückt halten und hoch-/runterziehen).
 - **Stationsdetails & Verlaufsdiagramme**
-  - Alle aktuellen Sensorwerte (inkl. Stadtschnitt-Vergleich, Windrichtung, 3s-Böen, Luftdruck und Solarstrahlung).
-  - Interaktive **24-Stunden-** und **30-Tage-Verläufe** sowie Favoriten-Pin für das Widget.
+  - Alle aktuellen Sensorwerte inkl. **gefühlter Temperatur** (Windchill / Hitzeindex), **Taupunkt**, Stadtschnitt-Vergleich, Windrichtung, 3s-Böen, Luftdruck und Solarstrahlung.
+  - Interaktive **24-Stunden-** und **30-Tage-Verläufe** mit **Mehrfach-Stationsvergleich** (Suchfeld, **Ø Stadt Aachen**, Kühlste/Wärmste Schnellwahl) sowie Favoriten-Pin für das Widget.
 - **Konfigurierbare Homescreen-Widgets (Jetpack Glance)**
   - Mehrere Widgets unabhängig konfigurierbar (eigener Standort-Pin, Stationsanzahl 1–5, Mittelwert, Trendpfeile, Messwerte, Schriftgröße, Transparenz und Überlauf-Verhalten).
   - Live-Vorschau direkt in den Einstellungen (Tab **Widgets**).
@@ -43,7 +44,7 @@ Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterlade
 ## Entwicklung & Build
 
 - **Min SDK:** Android 8.0 (API 26) · **Target / Compile SDK:** API 34
-- **Stack:** Kotlin, Jetpack Compose (Material 3), Jetpack Glance, WorkManager, osmdroid, Vico
+- **Stack:** Kotlin, Jetpack Compose (Material 3), Jetpack Glance, WorkManager, osmdroid
 - **Package / Application ID:** `de.paulrennecke.klimaaachen`
 
 ```bash

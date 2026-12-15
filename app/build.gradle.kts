@@ -21,8 +21,8 @@ android {
         applicationId = "de.paulrennecke.klimaaachen"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0-beta.1"
     }
 
     signingConfigs {
@@ -38,7 +38,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -76,6 +81,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.fragment:fragment:1.8.5")
     
     // Play Services Location (much more reliable GPS)
     implementation("com.google.android.gms:play-services-location:21.0.1")
@@ -86,11 +92,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.3")
     
     // Map (osmdroid)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
-    
-    // Charts (Vico) - using v1.x as it's stable and easier for this use case
-    implementation("com.patrykandpatrick.vico:compose-m3:1.15.0")
 }
