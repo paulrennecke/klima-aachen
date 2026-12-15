@@ -43,9 +43,12 @@ captures/
 *.iml
 .idea/
 
-# Keystore files
+# Keystore & signing files (never commit!)
 *.jks
 *.keystore
+*.p12
+*.pem
+keystore.properties
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild

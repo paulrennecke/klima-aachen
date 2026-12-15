@@ -20,6 +20,8 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
   - Live-Vorschau direkt in den Einstellungen (Tab **Widgets**).
 - **Schwellenwert-Warnungen**
   - Optionale Benachrichtigungen bei Hitze, Frost oder starken Windböen (Tab **Warnungen**).
+- **In-App-Updater über GitHub Releases**
+  - Prüft beim App-Start still im Hintergrund auf neue GitHub Releases (und manuell über den Update-Button in den Einstellungen) und lädt/installiert die neue APK direkt aus der App.
 
 ## Datenquellen & Danksagung
 

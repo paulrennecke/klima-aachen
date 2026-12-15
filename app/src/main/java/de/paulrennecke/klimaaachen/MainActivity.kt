@@ -48,6 +48,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +79,7 @@ import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Storm
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WaterDrop
@@ -143,6 +145,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
+import java.io.File
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -264,6 +267,60 @@ class MainActivity : ComponentActivity() {
                 var showMapScaleCard by remember { mutableStateOf(false) }
                 var mapViewRef by remember { mutableStateOf<MapView?>(null) }
                 var mapController by remember { mutableStateOf<IMapController?>(null) }
+
+                var availableUpdate by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
+                var showUpdateDialog by remember { mutableStateOf(false) }
+                var isCheckingUpdate by remember { mutableStateOf(false) }
+
+                fun checkForUpdatesManually() {
+                    if (isCheckingUpdate) return
+                    scope.launch {
+                        isCheckingUpdate = true
+                        try {
+                            when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    availableUpdate = res
+                                    showUpdateDialog = true
+                                }
+                                is UpdateCheckResult.UpToDate -> {
+                                    availableUpdate = null
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Du nutzt bereits die aktuellste Version (v${res.currentVersion}).",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                is UpdateCheckResult.NoReleaseYet -> {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Noch kein GitHub-Release verfügbar (aktuell v${res.currentVersion}).",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Update-Prüfung fehlgeschlagen: ${res.message}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        } finally {
+                            isCheckingUpdate = false
+                        }
+                    }
+                }
+
+                // Silent background update check on app start; only notify when a newer release exists
+                LaunchedEffect(Unit) {
+                    when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            availableUpdate = res
+                            showUpdateDialog = true
+                        }
+                        else -> Unit
+                    }
+                }
 
                 val activityLifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(activityLifecycleOwner) {
@@ -1125,7 +1182,10 @@ class MainActivity : ComponentActivity() {
                         initialWidgetId = settingsTargetWidgetId,
                         settingsOpenSeq = settingsOpenSeq,
                         locationRefreshKey = widgetPinsVersion,
+                        isCheckingUpdate = isCheckingUpdate,
+                        hasAvailableUpdate = availableUpdate != null,
                         onBack = { showSettings = false },
+                        onCheckForUpdate = { checkForUpdatesManually() },
                         onOpenInfo = { showInfo = true },
                         onStationCountChanged = { count -> nearestStationCount = count },
                         onPickManualLocationOnMap = { wid ->
@@ -1240,6 +1300,14 @@ class MainActivity : ComponentActivity() {
                                 Text("Später")
                             }
                         }
+                    )
+                }
+
+                val pendingUpdate = availableUpdate
+                if (showUpdateDialog && pendingUpdate != null) {
+                    AppUpdateDialog(
+                        update = pendingUpdate,
+                        onDismiss = { showUpdateDialog = false }
                     )
                 }
             }
@@ -2423,7 +2491,13 @@ private fun StationListSheet(
 ) {
     var query by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(StationSortMode.DISTANCE) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val nowMs = remember { System.currentTimeMillis() }
+
+    LaunchedEffect(sortMode, query) {
+        listState.scrollToItem(0)
+    }
 
     val freshStations = remember(stations, nowMs) {
         stations.filter { !it.isStale(nowMs) }.ifEmpty { stations }
@@ -2553,13 +2627,20 @@ private fun StationListSheet(
             StationSortMode.entries.forEach { mode ->
                 FilterChip(
                     selected = sortMode == mode,
-                    onClick = { sortMode = mode },
+                    onClick = {
+                        if (sortMode == mode) {
+                            scope.launch { listState.animateScrollToItem(0) }
+                        } else {
+                            sortMode = mode
+                        }
+                    },
                     label = { Text(mode.label) }
                 )
             }
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(bottom = 20.dp)
@@ -3675,7 +3756,10 @@ fun SettingsScreen(
     initialWidgetId: Int? = null,
     settingsOpenSeq: Int = 0,
     locationRefreshKey: Int = 0,
+    isCheckingUpdate: Boolean = false,
+    hasAvailableUpdate: Boolean = false,
     onBack: () -> Unit,
+    onCheckForUpdate: () -> Unit = {},
     onOpenInfo: () -> Unit,
     onStationCountChanged: (Int) -> Unit,
     onPickManualLocationOnMap: (widgetId: Int?) -> Unit,
@@ -3883,6 +3967,37 @@ fun SettingsScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = onCheckForUpdate,
+                            enabled = !isCheckingUpdate
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Box {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdate,
+                                        contentDescription = "Nach Updates suchen",
+                                        tint = if (hasAvailableUpdate) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            LocalContentColor.current
+                                        }
+                                    )
+                                    if (hasAvailableUpdate) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .background(MaterialTheme.colorScheme.error, CircleShape)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         IconButton(onClick = onOpenInfo) {
                             Icon(
                                 imageVector = Icons.Outlined.Info,
@@ -5269,3 +5384,203 @@ private fun SettingsToggleItem(
         )
     }
 }
+
+@Composable
+private fun AppUpdateDialog(
+    update: UpdateCheckResult.UpdateAvailable,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val release = update.release
+
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadedBytes by remember { mutableLongStateOf(0L) }
+    var totalBytes by remember { mutableLongStateOf(release.apkSizeBytes) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var waitingForInstallPermission by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun triggerInstall(file: File) {
+        if (!AppUpdater.canInstallPackages(context)) {
+            waitingForInstallPermission = true
+            AppUpdater.openUnknownSourcesSettings(context)
+        } else {
+            waitingForInstallPermission = false
+            runCatching { AppUpdater.launchApkInstaller(context, file) }
+                .onFailure { e ->
+                    errorMessage = "Installer konnte nicht gestartet werden: ${e.localizedMessage ?: "Unbekannter Fehler"}"
+                }
+        }
+    }
+
+    // Automatically proceed with installation when returning from Android's unknown-sources permission screen
+    DisposableEffect(lifecycleOwner, downloadedApk, waitingForInstallPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && waitingForInstallPermission) {
+                val apk = downloadedApk
+                if (apk != null && apk.exists() && AppUpdater.canInstallPackages(context)) {
+                    waitingForInstallPermission = false
+                    runCatching { AppUpdater.launchApkInstaller(context, apk) }
+                        .onFailure { e ->
+                            errorMessage = "Installer konnte nicht gestartet werden: ${e.localizedMessage ?: "Unbekannter Fehler"}"
+                        }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Update verfügbar") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val sizeLabel = if (release.apkSizeBytes > 0L) {
+                    val mb = release.apkSizeBytes / (1024.0 * 1024.0)
+                    " · ${String.format(Locale.GERMANY, "%.1f", mb)} MB"
+                } else ""
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "v${update.currentVersion} → v${release.versionName}$sizeLabel",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                if (release.releaseNotes.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = release.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (totalBytes > 0L) {
+                            val progress = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val dlMb = downloadedBytes / (1024.0 * 1024.0)
+                            val totMb = totalBytes / (1024.0 * 1024.0)
+                            Text(
+                                text = String.format(Locale.GERMANY, "Wird heruntergeladen … %.1f / %.1f MB", dlMb, totMb),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "Update wird heruntergeladen …",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (waitingForInstallPermission) {
+                    Text(
+                        text = "Bitte erlaube einmalig das Installieren aus dieser Quelle. Danach startet die Installation automatisch.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isDownloading,
+                onClick = {
+                    errorMessage = null
+                    val readyApk = downloadedApk
+                    if (readyApk != null && readyApk.exists()) {
+                        triggerInstall(readyApk)
+                    } else if (release.apkDownloadUrl != null) {
+                        scope.launch {
+                            isDownloading = true
+                            downloadedBytes = 0L
+                            totalBytes = release.apkSizeBytes
+                            try {
+                                val file = AppUpdater.downloadApk(context, release) { dl, tot ->
+                                    downloadedBytes = dl
+                                    if (tot > 0L) totalBytes = tot
+                                }
+                                downloadedApk = file
+                                triggerInstall(file)
+                            } catch (e: Exception) {
+                                errorMessage = e.localizedMessage ?: "Download fehlgeschlagen."
+                            } finally {
+                                isDownloading = false
+                            }
+                        }
+                    } else {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, release.htmlUrl.toUri()).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(
+                    when {
+                        isDownloading -> "Lädt …"
+                        downloadedApk != null -> "Jetzt installieren"
+                        release.apkDownloadUrl != null -> "Aktualisieren"
+                        else -> "Auf GitHub öffnen"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isDownloading,
+                onClick = onDismiss
+            ) {
+                Text("Später")
+            }
+        }
+    )
+}
+
