@@ -161,6 +161,7 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
@@ -1965,104 +1966,152 @@ private class RelativeGradientOverlay : Overlay() {
 
 /**
  * Google-Maps-style one-finger zoom: double-tap and hold, then drag down to zoom in or up to zoom out.
+ * Handled directly in [onTouchEvent] (before osmdroid's GestureDetector & MultiTouchController) so
+ * Android's GestureDetector LONG_PRESS timeout (~400 ms) never interrupts a held double-tap drag.
  * A quick double-tap without dragging keeps the standard animated zoom-in at the tapped position.
  */
 private class DoubleTapDragZoomOverlay(context: Context) : Overlay() {
     private val density = context.resources.displayMetrics.density
-    private val dragSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private val quickTapMaxDurationMs = 350L
-    private val pixelsPerZoomLevel = 150f * density
+    private val viewConfig = ViewConfiguration.get(context)
+    private val touchSlop = viewConfig.scaledTouchSlop.toFloat()
+    private val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
+    private val doubleTapTimeoutMs = maxOf(ViewConfiguration.getDoubleTapTimeout().toLong(), 320L)
+    private val firstTapMaxDurationMs = 280L
+    private val quickDoubleTapMaxDurationMs = 350L
+    private val pixelsPerZoomLevel = 110f * density
+
+    private var firstTapCandidate = false
+    private var firstDownTimeMs = 0L
+    private var firstDownX = 0f
+    private var firstDownY = 0f
+
+    private var lastTapUpTimeMs = 0L
+    private var lastTapUpX = 0f
+    private var lastTapUpY = 0f
 
     private var inDoubleTap = false
     private var isDraggingZoom = false
-    private var downTimeMs = 0L
-    private var startX = 0f
-    private var startY = 0f
+    private var secondDownTimeMs = 0L
+    private var secondDownX = 0f
+    private var secondDownY = 0f
     private var dragAnchorY = 0f
     private var startZoom = 14.0
-    private var suppressFlingUntilMs = 0L
+    private var suppressSingleTapUntilMs = 0L
 
     override fun onTouchEvent(event: MotionEvent, mapView: MapView): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-                inDoubleTap = false
-                isDraggingZoom = false
+        val action = event.actionMasked
+
+        if (inDoubleTap) {
+            when (action) {
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    // User added a second finger: hand off cleanly to multi-touch pinch zoom
+                    inDoubleTap = false
+                    isDraggingZoom = false
+                    return false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDraggingZoom && abs(event.y - secondDownY) > touchSlop * 0.75f) {
+                        isDraggingZoom = true
+                        dragAnchorY = event.y
+                        startZoom = mapView.zoomLevelDouble
+                    }
+                    if (isDraggingZoom) {
+                        val dy = event.y - dragAnchorY
+                        val zoomDelta = (dy / pixelsPerZoomLevel).toDouble()
+                        val targetZoom = (startZoom + zoomDelta)
+                            .coerceIn(mapView.minZoomLevel, mapView.maxZoomLevel)
+                        mapView.controller.setZoom(targetZoom)
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val wasDragging = isDraggingZoom
+                    val holdDurationMs = event.eventTime - secondDownTimeMs
+                    inDoubleTap = false
+                    isDraggingZoom = false
+                    suppressSingleTapUntilMs = SystemClock.uptimeMillis() + 200L
+                    if (!wasDragging && holdDurationMs <= quickDoubleTapMaxDurationMs) {
+                        mapView.controller.zoomInFixing(secondDownX.toInt(), secondDownY.toInt())
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    inDoubleTap = false
+                    isDraggingZoom = false
+                    return true
+                }
             }
+            return true
         }
-        return false
-    }
 
-    override fun onDoubleTap(e: MotionEvent, mapView: MapView): Boolean {
-        inDoubleTap = true
-        isDraggingZoom = false
-        downTimeMs = SystemClock.uptimeMillis()
-        startX = e.x
-        startY = e.y
-        dragAnchorY = e.y
-        startZoom = mapView.zoomLevelDouble
-        return true
-    }
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                val withinWindow = lastTapUpTimeMs > 0L &&
+                    (event.eventTime - lastTapUpTimeMs) <= doubleTapTimeoutMs
+                val withinSlop = withinWindow &&
+                    hypot((event.x - lastTapUpX).toDouble(), (event.y - lastTapUpY).toDouble()) <= doubleTapSlop
 
-    override fun onDoubleTapEvent(e: MotionEvent, mapView: MapView): Boolean {
-        if (!inDoubleTap) return false
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> return true
+                if (withinSlop) {
+                    lastTapUpTimeMs = 0L
+                    firstTapCandidate = false
+                    inDoubleTap = true
+                    isDraggingZoom = false
+                    secondDownTimeMs = event.eventTime
+                    secondDownX = event.x
+                    secondDownY = event.y
+                    dragAnchorY = event.y
+                    startZoom = mapView.zoomLevelDouble
+                    suppressSingleTapUntilMs = SystemClock.uptimeMillis() + doubleTapTimeoutMs + 150L
+                    mapView.controller.stopAnimation(false)
+                    return true
+                } else {
+                    firstTapCandidate = true
+                    firstDownTimeMs = event.eventTime
+                    firstDownX = event.x
+                    firstDownY = event.y
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                firstTapCandidate = false
+                lastTapUpTimeMs = 0L
+            }
 
             MotionEvent.ACTION_MOVE -> {
-                if (!isDraggingZoom) {
-                    if (abs(e.y - startY) > dragSlop) {
-                        isDraggingZoom = true
-                        dragAnchorY = e.y
-                        mapView.controller.stopAnimation(false)
-                    }
+                if (firstTapCandidate &&
+                    hypot((event.x - firstDownX).toDouble(), (event.y - firstDownY).toDouble()) > touchSlop
+                ) {
+                    firstTapCandidate = false
                 }
-                if (isDraggingZoom) {
-                    val dy = e.y - dragAnchorY
-                    val zoomDelta = (dy / pixelsPerZoomLevel).toDouble()
-                    val targetZoom = (startZoom + zoomDelta)
-                        .coerceIn(mapView.minZoomLevel, mapView.maxZoomLevel)
-                    mapView.controller.setZoom(targetZoom)
-                }
-                return true
             }
 
             MotionEvent.ACTION_UP -> {
-                val wasDragging = isDraggingZoom
-                val holdDurationMs = SystemClock.uptimeMillis() - downTimeMs
-                inDoubleTap = false
-                isDraggingZoom = false
-                if (wasDragging) {
-                    suppressFlingUntilMs = SystemClock.uptimeMillis() + 150L
-                } else if (holdDurationMs <= quickTapMaxDurationMs) {
-                    mapView.controller.zoomInFixing(startX.toInt(), startY.toInt())
+                if (firstTapCandidate && (event.eventTime - firstDownTimeMs) <= firstTapMaxDurationMs) {
+                    lastTapUpTimeMs = event.eventTime
+                    lastTapUpX = event.x
+                    lastTapUpY = event.y
+                } else {
+                    lastTapUpTimeMs = 0L
                 }
-                return true
+                firstTapCandidate = false
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                inDoubleTap = false
-                isDraggingZoom = false
-                return true
+                firstTapCandidate = false
+                lastTapUpTimeMs = 0L
             }
         }
         return false
     }
 
-    override fun onScroll(
-        pEvent1: MotionEvent?,
-        pEvent2: MotionEvent?,
-        pDistanceX: Float,
-        pDistanceY: Float,
-        pMapView: MapView?
-    ): Boolean = inDoubleTap
+    override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean =
+        inDoubleTap || SystemClock.uptimeMillis() <= suppressSingleTapUntilMs
 
-    override fun onFling(
-        pEvent1: MotionEvent?,
-        pEvent2: MotionEvent?,
-        pVelocityX: Float,
-        pVelocityY: Float,
-        pMapView: MapView?
-    ): Boolean = inDoubleTap || SystemClock.uptimeMillis() <= suppressFlingUntilMs
+    override fun onDoubleTap(e: MotionEvent, mapView: MapView): Boolean =
+        inDoubleTap || SystemClock.uptimeMillis() <= suppressSingleTapUntilMs
 }
 
 @Composable
