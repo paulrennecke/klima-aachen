@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Material 3 Expressive Cookie9Sided badge (matches top-left header logo without info dot) -->
+    <path
+        android:fillColor="@color/app_icon_expressive_cookie"
+        android:pathData="M54.00,24.90 C55.69,24.90 57.33,26.15 58.65,27.61 C59.98,29.06 61.04,30.49 62.38,30.98 C63.72,31.47 65.45,31.05 67.40,30.79 C69.35,30.53 71.41,30.62 72.71,31.71 C74.00,32.80 74.45,34.80 74.53,36.77 C74.61,38.74 74.50,40.52 75.22,41.75 C75.93,42.98 77.52,43.78 79.18,44.83 C80.85,45.89 82.36,47.28 82.66,48.95 C82.95,50.61 82.00,52.44 80.80,54.00 C79.60,55.56 78.38,56.85 78.13,58.25 C77.88,59.66 78.59,61.29 79.18,63.17 C79.78,65.04 80.05,67.08 79.20,68.55 C78.35,70.02 76.45,70.81 74.53,71.23 C72.61,71.65 70.84,71.85 69.75,72.77 C68.66,73.68 68.15,75.39 67.40,77.21 C66.65,79.03 65.54,80.77 63.95,81.35 C62.36,81.92 60.40,81.31 58.65,80.39 C56.91,79.48 55.43,78.50 54.00,78.50 C52.57,78.50 51.09,79.48 49.35,80.39 C47.60,81.31 45.64,81.92 44.05,81.35 C42.46,80.77 41.35,79.03 40.60,77.21 C39.85,75.39 39.34,73.68 38.25,72.77 C37.16,71.85 35.39,71.65 33.47,71.23 C31.55,70.81 29.65,70.02 28.80,68.55 C27.95,67.08 28.22,65.04 28.82,63.17 C29.41,61.29 30.12,59.66 29.87,58.25 C29.62,56.85 28.40,55.56 27.20,54.00 C26.00,52.44 25.05,50.61 25.34,48.95 C25.64,47.28 27.15,45.89 28.82,44.83 C30.48,43.78 32.07,42.98 32.78,41.75 C33.50,40.52 33.39,38.74 33.47,36.77 C33.55,34.80 34.00,32.80 35.29,31.71 C36.59,30.62 38.65,30.53 40.60,30.79 C42.55,31.05 44.28,31.47 45.62,30.98 C46.96,30.49 48.02,29.06 49.35,27.61 C50.67,26.15 52.31,24.90 54.00,24.90 Z" />
+
+    <!-- Aachen climate station silhouette in deep expressive teal (#005048) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+        <!-- Central lamppost mast -->
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M50,21 L57.5,21 L59,87 L51.5,87 Z" />
+        <!-- Cup anemometer (top-left) -->
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M43,32 L45.5,32 L45.5,45 L43,45 Z" />
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M43.5,44 L46,43 L52.5,55 L50,56 Z" />
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M38.5,34 A4,4 0 1,1 38.5,42 A4,4 0 1,1 38.5,34 Z" />
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M48.2,31.5 A3.8,3.8 0 1,1 48.2,39.1 A3.8,3.8 0 1,1 48.2,31.5 Z" />
+        <!-- Radiation shield slats (mid-left) + bracket -->
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M28.5,50 C28.5,47.5 40.5,47.5 40.5,50 L40.5,52.3 L28.5,52.3 Z
+                              M28,54 L41,54 L41,56.3 L28,56.3 Z
+                              M28,58 L41,58 L41,60.3 L28,60.3 Z
+                              M28,62 L41,62 L41,64.3 L28,64.3 Z
+                              M28.5,66 L40.5,66 C40.5,68.5 28.5,68.5 28.5,66 Z" />
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M36,67.2 L52,69.2 L52,72 L36,70 Z" />
+        <!-- Sensor telemetry box (mid-right) + bracket -->
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M57.5,53 L65,54.5 L65,57.5 L57.5,56 Z" />
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M64,54 L78,56.8 L75.6,69.5 L61.6,66.7 Z" />
+        <!-- Signal arcs above telemetry box -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M71.5,49.5 A6.5,6.5 0 0,1 77.5,54.5"
+            android:strokeWidth="2.1"
+            android:strokeColor="@color/app_icon_expressive_fg"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M73.5,45.5 A10.5,10.5 0 0,1 81.8,53.5"
+            android:strokeWidth="2.1"
+            android:strokeColor="@color/app_icon_expressive_fg"
+            android:strokeLineCap="round" />
+        <!-- Minimal Aachener Dom spire & dome silhouette (bottom-right) -->
+        <path
+            android:fillColor="@color/app_icon_expressive_fg"
+            android:pathData="M64.5,79 L64.5,74.5 L68.5,71.5 L72.5,74.5 L72.5,79 Z
+                              M74,79 L74,72.5 L76.2,65.5 L78.4,72.5 L78.4,79 Z" />
+    </group>
+</vector>

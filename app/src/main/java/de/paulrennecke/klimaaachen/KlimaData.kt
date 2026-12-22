@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -183,6 +184,73 @@ enum class WidgetMetric(
     }
 }
 
+enum class AppIconStyle(val key: String, val label: String, val aliasName: String) {
+    CLASSIC("classic", "Klassisch", "LauncherClassic"),
+    EXPRESSIVE("expressive", "Expressiv", "LauncherExpressive")
+}
+
+enum class MapMarkerTextMode(val key: String, val label: String) {
+    AUTO("auto", "Auto"),
+    LIGHT("light", "Hell"),
+    DARK("dark", "Dunkel")
+}
+
+enum class MapThemeMode(val key: String, val label: String) {
+    AUTO("auto", "Auto"),
+    LIGHT("light", "Hell"),
+    DARK("dark", "Dunkel")
+}
+
+enum class MapBaseLayer(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val attributionText: String,
+    val attributionUrl: String,
+    val supportsDarkInvert: Boolean
+) {
+    OSM(
+        key = "osm",
+        label = "OpenStreetMap",
+        shortLabel = "OSM",
+        attributionText = "© OpenStreetMap",
+        attributionUrl = "https://www.openstreetmap.org/copyright",
+        supportsDarkInvert = true
+    ),
+    TOPPLUS_GRAY(
+        key = "topplus_gray",
+        label = "TopPlusOpen Graustufen",
+        shortLabel = "TopPlus Grau",
+        attributionText = "© BKG · TopPlusOpen",
+        attributionUrl = "https://gdz.bkg.bund.de/index.php/default/webdienste/topplus-produkte/wmts-topplusopen-wmts-topplus-open.html",
+        supportsDarkInvert = true
+    ),
+    TOPPLUS_COLOR(
+        key = "topplus_color",
+        label = "TopPlusOpen Farbe",
+        shortLabel = "TopPlus Farbe",
+        attributionText = "© BKG · TopPlusOpen",
+        attributionUrl = "https://gdz.bkg.bund.de/index.php/default/webdienste/topplus-produkte/wmts-topplusopen-wmts-topplus-open.html",
+        supportsDarkInvert = true
+    ),
+    BASEMAP_DE(
+        key = "basemap_de",
+        label = "Basemap.de Farbe",
+        shortLabel = "Basemap.de",
+        attributionText = "© GeoBasis-DE / BKG",
+        attributionUrl = "https://basemap.de/",
+        supportsDarkInvert = true
+    ),
+    NRW_DOP(
+        key = "nrw_dop",
+        label = "Luftbild NRW (DOP)",
+        shortLabel = "Luftbild NRW",
+        attributionText = "© Land NRW · DOP",
+        attributionUrl = "https://www.opengeodata.nrw.de/",
+        supportsDarkInvert = false
+    )
+}
+
 enum class WidgetOverflowMode(
     val key: String,
     val label: String,
@@ -345,13 +413,13 @@ object KlimaStore {
 
     @SuppressLint("ApplySharedPref")
     fun setUpdateIntervalMinutes(c: Context, minutes: Int) {
-        val safe = if (minutes in listOf(15, 30, 60)) minutes else 15
+        val safe = if (minutes in listOf(0, 15, 30, 60)) minutes else 15
         prefs(c).edit().putInt("updateIntervalMinutes", safe).commit()
     }
 
     fun updateIntervalMinutes(c: Context): Int {
         val v = prefs(c).getInt("updateIntervalMinutes", 15)
-        return if (v in listOf(15, 30, 60)) v else 15
+        return if (v in listOf(0, 15, 30, 60)) v else 15
     }
 
     // --- Threshold Alerts ---
@@ -424,6 +492,14 @@ object KlimaStore {
         prefs(c).edit().putBoolean("hasShownWidgetPinPrompt", shown).commit()
     }
 
+    fun isWidgetPinPromptDismissedForever(c: Context): Boolean =
+        prefs(c).getBoolean("widgetPinPromptDontAskAgain", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setWidgetPinPromptDismissedForever(c: Context, dismissed: Boolean) {
+        prefs(c).edit().putBoolean("widgetPinPromptDontAskAgain", dismissed).commit()
+    }
+
     // --- Map Color Scale & Relative Gradient Overlay ---
     fun isMapRelativeScale(c: Context): Boolean =
         prefs(c).getBoolean("mapRelativeScale", false)
@@ -441,12 +517,88 @@ object KlimaStore {
         prefs(c).edit().putBoolean("mapGradientOverlayEnabled", enabled).commit()
     }
 
+    fun mapThemeMode(c: Context): MapThemeMode {
+        val p = prefs(c)
+        val saved = p.getString("mapThemeMode", null)
+        if (saved != null) {
+            return MapThemeMode.entries.firstOrNull { it.key == saved } ?: MapThemeMode.LIGHT
+        }
+        return if (p.getBoolean("darkMapEnabled", false)) MapThemeMode.DARK else MapThemeMode.LIGHT
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapThemeMode(c: Context, mode: MapThemeMode) {
+        prefs(c).edit()
+            .putString("mapThemeMode", mode.key)
+            .putBoolean("darkMapEnabled", mode == MapThemeMode.DARK)
+            .commit()
+    }
+
     fun isDarkMapEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("darkMapEnabled", false)
+        mapThemeMode(c) == MapThemeMode.DARK
 
     @SuppressLint("ApplySharedPref")
     fun setDarkMapEnabled(c: Context, enabled: Boolean) {
-        prefs(c).edit().putBoolean("darkMapEnabled", enabled).commit()
+        setMapThemeMode(c, if (enabled) MapThemeMode.DARK else MapThemeMode.LIGHT)
+    }
+
+    fun mapMarkerTextMode(c: Context): MapMarkerTextMode {
+        val saved = prefs(c).getString("mapMarkerTextMode", MapMarkerTextMode.AUTO.key)
+        return MapMarkerTextMode.entries.firstOrNull { it.key == saved } ?: MapMarkerTextMode.AUTO
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapMarkerTextMode(c: Context, mode: MapMarkerTextMode) {
+        prefs(c).edit().putString("mapMarkerTextMode", mode.key).commit()
+    }
+
+    fun mapBaseLayer(c: Context): MapBaseLayer {
+        val saved = prefs(c).getString("mapBaseLayer", MapBaseLayer.OSM.key)
+        return MapBaseLayer.entries.firstOrNull { it.key == saved } ?: MapBaseLayer.OSM
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapBaseLayer(c: Context, layer: MapBaseLayer) {
+        prefs(c).edit().putString("mapBaseLayer", layer.key).commit()
+    }
+
+    // --- Switchable Launcher App Icon ---
+    fun appIconStyle(c: Context): AppIconStyle {
+        val pm = c.packageManager
+        val expressiveState = pm.getComponentEnabledSetting(
+            ComponentName(c.packageName, "${c.packageName}.${AppIconStyle.EXPRESSIVE.aliasName}")
+        )
+        if (expressiveState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            return AppIconStyle.EXPRESSIVE
+        }
+        val classicState = pm.getComponentEnabledSetting(
+            ComponentName(c.packageName, "${c.packageName}.${AppIconStyle.CLASSIC.aliasName}")
+        )
+        if (classicState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            return AppIconStyle.CLASSIC
+        }
+        val saved = prefs(c).getString("appIconStyle", AppIconStyle.CLASSIC.key)
+        return AppIconStyle.entries.firstOrNull { it.key == saved } ?: AppIconStyle.CLASSIC
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setAppIconStyle(c: Context, style: AppIconStyle) {
+        prefs(c).edit().putString("appIconStyle", style.key).commit()
+        val pm = c.packageManager
+        val enableTarget = ComponentName(c.packageName, "${c.packageName}.${style.aliasName}")
+        pm.setComponentEnabledSetting(
+            enableTarget,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        AppIconStyle.entries.filter { it != style }.forEach { other ->
+            val disableTarget = ComponentName(c.packageName, "${c.packageName}.${other.aliasName}")
+            pm.setComponentEnabledSetting(
+                disableTarget,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
     }
 
     // --- In-App Updater ---
@@ -626,6 +778,10 @@ object KlimaStore {
             .remove("mapRelativeScale")
             .remove("mapGradientOverlayEnabled")
             .remove("darkMapEnabled")
+            .remove("mapThemeMode")
+            .remove("mapMarkerTextMode")
+            .remove("mapBaseLayer")
+            .remove("widgetPinPromptDontAskAgain")
             .commit()
     }
 
@@ -1392,16 +1548,20 @@ class UpdateWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         private const val ONCE = "klima-once"
 
         fun schedule(c: Context, replace: Boolean = false) {
+            val intervalMin = KlimaStore.updateIntervalMinutes(c)
+            if (intervalMin <= 0) {
+                cancel(c)
+                return
+            }
             val constraints = androidx.work.Constraints.Builder()
                 .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                 .build()
-            val intervalMin = KlimaStore.updateIntervalMinutes(c).toLong()
             val policy = if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
 
             WorkManager.getInstance(c).enqueueUniquePeriodicWork(
                 PERIODIC,
                 policy,
-                PeriodicWorkRequestBuilder<UpdateWorker>(intervalMin, TimeUnit.MINUTES)
+                PeriodicWorkRequestBuilder<UpdateWorker>(intervalMin.toLong(), TimeUnit.MINUTES)
                     .setConstraints(constraints)
                     .build(),
             )

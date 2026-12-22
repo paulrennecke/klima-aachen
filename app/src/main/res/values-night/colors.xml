@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_bg">#121918</color>
+    <color name="widget_preview_card">#222A28</color>
+    <color name="widget_preview_stroke">#36BEC9C5</color>
+    <color name="widget_preview_text_primary">#DEE4E1</color>
+    <color name="widget_preview_text_secondary">#B5C2BE</color>
+    <color name="widget_preview_accent_container">#344B46</color>
+    <color name="widget_preview_on_accent_container">#CDE8E1</color>
+    <color name="widget_preview_primary">#80D5C8</color>
+    <color name="widget_preview_spoke">#78B5C2BE</color>
+
+    <!-- Expressive App Icon dynamic theme tokens (dark fallback API 26-30) -->
+    <color name="app_icon_expressive_bg">#171D1C</color>
+    <color name="app_icon_expressive_cookie">#005048</color>
+    <color name="app_icon_expressive_fg">#9CF2E4</color>
+</resources>

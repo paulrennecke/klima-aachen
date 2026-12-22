@@ -157,14 +157,18 @@ class SensorWidget : GlanceAppWidget() {
         } else {
             255
         }
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
         val palette = GraphicPalette(
             cardFill = withAlpha(rawCardFill, cardAlpha),
-            cardStroke = withAlpha(GlanceTheme.colors.outline.getColor(context).toArgb(), 95),
+            cardStroke = withAlpha(
+                GlanceTheme.colors.outline.getColor(context).toArgb(),
+                if (isDark) 46 else 42
+            ),
             hubFill = withAlpha(rawHubFill, cardAlpha),
             textPrimary = GlanceTheme.colors.onSurface.getColor(context).toArgb(),
             textSecondary = GlanceTheme.colors.onSurfaceVariant.getColor(context).toArgb(),
-            isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
+            isDark = isDark
         )
 
         val contentWidthDp = (widgetSize.width.value - 20f).coerceAtLeast(180f)
@@ -177,7 +181,7 @@ class SensorWidget : GlanceAppWidget() {
         Column(
             modifier = GlanceModifier.fillMaxSize()
                 .background(widgetBgComposeColor)
-                .cornerRadius(16.dp)
+                .cornerRadius(24.dp)
                 .padding(10.dp),
         ) {
             if (displayState.error != null) {
@@ -448,29 +452,37 @@ class SensorWidget : GlanceAppWidget() {
                 }
             }
 
-            // Fixed Footer: Toggle on the left, "Stand ..." vertically centered directly next to the Refresh icon
+            // Material 3 Expressive Footer: separate Spacer so top spacing is NOT subtracted from Row height in Glance RemoteViews
+            Spacer(GlanceModifier.height(6.dp))
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp)
-                    .height(28.dp),
+                    .height(30.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val locText = when {
-                    displayState.effectiveManual && displayState.isAutoFallback -> "📍 Auto-Pin"
-                    displayState.effectiveManual -> "📍 Manuell"
-                    else -> "🛰 GPS"
+                    displayState.effectiveManual && displayState.isAutoFallback -> "Auto-Pin"
+                    displayState.effectiveManual -> "Manuell"
+                    else -> "GPS"
                 }
+                val locIconRes = if (displayState.effectiveManual) R.drawable.ic_manual_pin else R.drawable.ic_gps
 
-                Box(
+                Row(
                     modifier = GlanceModifier
-                        .height(26.dp)
+                        .height(28.dp)
                         .background(GlanceTheme.colors.secondaryContainer)
-                        .cornerRadius(13.dp)
+                        .cornerRadius(14.dp)
                         .clickable(actionRunCallback<ToggleLocationCallback>())
                         .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Image(
+                        provider = ImageProvider(locIconRes),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer),
+                        modifier = GlanceModifier.size(13.dp)
+                    )
+                    Spacer(GlanceModifier.width(4.dp))
                     Text(
                         locText,
                         style = TextStyle(
@@ -483,44 +495,54 @@ class SensorWidget : GlanceAppWidget() {
 
                 Spacer(GlanceModifier.defaultWeight())
 
-                Box(
+                Row(
                     modifier = GlanceModifier
-                        .width(24.dp)
                         .height(28.dp)
+                        .background(GlanceTheme.colors.surfaceVariant)
                         .cornerRadius(14.dp)
-                        .clickable(actionRunCallback<RefreshCallback>()),
-                    contentAlignment = Alignment.Center
+                        .padding(start = 6.dp, end = if (updated > 0) 9.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        provider = ImageProvider(R.drawable.ic_refresh),
-                        contentDescription = "Aktualisieren",
-                        colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                        modifier = GlanceModifier.size(18.dp)
-                    )
-                }
-
-                if (updated > 0) {
                     Box(
                         modifier = GlanceModifier
-                            .height(28.dp)
-                            .clickable(openApp)
-                            .padding(start = 0.dp, end = 8.dp),
-                        contentAlignment = Alignment.CenterStart
+                            .size(22.dp)
+                            .cornerRadius(11.dp)
+                            .clickable(actionRunCallback<RefreshCallback>()),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            "Stand " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(updated)),
-                            style = TextStyle(
-                                color = GlanceTheme.colors.onSurfaceVariant,
-                                fontSize = 10.5.sp,
-                                textAlign = TextAlign.Start
-                            )
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_refresh),
+                            contentDescription = "Aktualisieren",
+                            colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+                            modifier = GlanceModifier.size(15.dp)
                         )
                     }
+
+                    if (updated > 0) {
+                        Spacer(GlanceModifier.width(2.dp))
+                        Box(
+                            modifier = GlanceModifier
+                                .clickable(openApp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                "Stand " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(updated)),
+                                style = TextStyle(
+                                    color = GlanceTheme.colors.onSurfaceVariant,
+                                    fontSize = 10.5.sp,
+                                    textAlign = TextAlign.Start
+                                )
+                            )
+                        }
+                    }
                 }
+
+                Spacer(GlanceModifier.width(6.dp))
 
                 Box(
                     modifier = GlanceModifier
                         .size(28.dp)
+                        .background(GlanceTheme.colors.surfaceVariant)
                         .cornerRadius(14.dp)
                         .clickable(openSettings),
                     contentAlignment = Alignment.Center
@@ -529,7 +551,7 @@ class SensorWidget : GlanceAppWidget() {
                         provider = ImageProvider(R.drawable.ic_settings),
                         contentDescription = "Einstellungen öffnen",
                         colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant),
-                        modifier = GlanceModifier.size(16.dp)
+                        modifier = GlanceModifier.size(15.dp)
                     )
                 }
             }
@@ -895,7 +917,7 @@ private fun drawStationCard(
     val wDp = rect.width() / unitPx
     val isStale = station.isStale()
 
-    val cornerR = dp(10f)
+    val cornerR = dp(14f).coerceAtMost(min(rect.width(), rect.height()) * 0.34f)
     val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.cardFill
         style = Paint.Style.FILL
@@ -903,26 +925,26 @@ private fun drawStationCard(
     val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.cardStroke
         style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
+        strokeWidth = dp(0.9f)
     }
 
     canvas.drawRoundRect(rect, cornerR, cornerR, cardBgPaint)
     canvas.drawRoundRect(rect, cornerR, cornerR, cardBorderPaint)
 
-    // Left temperature color bar (muted gray when sensor is stale > 2h)
+    // Left temperature color pill (muted gray when sensor is stale > 2h)
     val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (isStale) withAlpha(palette.textSecondary, 140) else temperatureColor(station.temperature)
         style = Paint.Style.FILL
     }
-    val barInset = dp((hDp * 0.11f).coerceIn(4f, 12f)).coerceAtMost(rect.height() * 0.18f)
-    val barWidthPx = dp((hDp * 0.042f).coerceIn(3.2f, 5.5f))
+    val barInset = dp((hDp * 0.13f).coerceIn(5f, 12f)).coerceAtMost(rect.height() * 0.20f)
+    val barWidthPx = dp((hDp * 0.044f).coerceIn(3.4f, 5.5f))
     val barRect = RectF(
-        rect.left + dp(4.5f),
+        rect.left + dp(5.5f),
         rect.top + barInset,
-        rect.left + dp(4.5f) + barWidthPx,
+        rect.left + dp(5.5f) + barWidthPx,
         rect.bottom - barInset
     )
-    canvas.drawRoundRect(barRect, dp(2.2f), dp(2.2f), accentBarPaint)
+    canvas.drawRoundRect(barRect, barWidthPx / 2f, barWidthPx / 2f, accentBarPaint)
 
     val padVertDp = (hDp * 0.075f).coerceIn(3f, 10f)
     val contentLeft = barRect.right + dp((wDp * 0.032f).coerceIn(4f, 8.5f))
@@ -1245,12 +1267,13 @@ private fun renderAverageBannerBitmap(
         style = Paint.Style.FILL
     }
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = withAlpha(accentColor, if (palette.isDark) 170 else 150)
+        color = withAlpha(accentColor, if (palette.isDark) 130 else 115)
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.5f)
+        strokeWidth = dp(1.2f)
     }
-    canvas.drawRoundRect(rect, dp(12f), dp(12f), bgPaint)
-    canvas.drawRoundRect(rect, dp(12f), dp(12f), borderPaint)
+    val bannerR = dp(14f).coerceAtMost(rect.height() * 0.34f)
+    canvas.drawRoundRect(rect, bannerR, bannerR, bgPaint)
+    canvas.drawRoundRect(rect, bannerR, bannerR, borderPaint)
 
     // Left circular average badge
     val badgeR = dp(18f).coerceAtMost((rect.height() - dp(12f)) / 2f)
@@ -1348,7 +1371,7 @@ private fun computeAverageGraphicLayout(
 ): AverageGraphicLayout {
     val n = totalCount.coerceIn(1, 8)
     val availWdp = (widgetSize.width.value - 20f).coerceAtLeast(180f)
-    val availHdp = (widgetSize.height.value - 54f).coerceAtLeast(88f)
+    val availHdp = (widgetSize.height.value - 56f).coerceAtLeast(88f)
     val pad = 3f
     val isTall = (availHdp / availWdp) >= 0.62f
 
@@ -1529,7 +1552,7 @@ private fun renderAverageGraphicBitmap(
     val canvas = Canvas(bmp)
 
     val dp: (Float) -> Float = { v -> v * scale }
-    val spokeColor = if (palette.isDark) Color.parseColor("#B8EF5350") else Color.parseColor("#A8E53935")
+    val spokeColor = withAlpha(palette.textSecondary, if (palette.isDark) 115 else 95)
 
     val avgStations = slots.filter { it.includedInAverage }.map { it.station }
     val avgTemp = avgStations.mapNotNull { it.temperature }.takeIf { it.isNotEmpty() }?.average()
@@ -1614,16 +1637,17 @@ private fun renderAverageGraphicBitmap(
     // clipped outside the average hub and all station cards so lines never show through semi-transparent surfaces
     val spokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = spokeColor
-        strokeWidth = dp(1.6f)
+        strokeWidth = dp(1.5f)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     val clipOutPath = Path().apply {
         addCircle(hubCx, hubCy, hubR, Path.Direction.CW)
-        val cardCornerR = dp(10f)
         layout.cardRectsDp.forEach { rDp ->
+            val rPx = RectF(dp(rDp.left), dp(rDp.top), dp(rDp.right), dp(rDp.bottom))
+            val cardCornerR = dp(14f).coerceAtMost(min(rPx.width(), rPx.height()) * 0.34f)
             addRoundRect(
-                RectF(dp(rDp.left), dp(rDp.top), dp(rDp.right), dp(rDp.bottom)),
+                rPx,
                 cardCornerR,
                 cardCornerR,
                 Path.Direction.CW
@@ -1660,7 +1684,7 @@ private fun renderAverageGraphicBitmap(
     // 3. Central Average Hub
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hubAccentColor
-        alpha = if (palette.isDark) 48 else 36
+        alpha = if (palette.isDark) 42 else 30
         style = Paint.Style.FILL
     }
     val hubFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1670,7 +1694,7 @@ private fun renderAverageGraphicBitmap(
     val hubRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hubAccentColor
         style = Paint.Style.STROKE
-        strokeWidth = dp(3.5f)
+        strokeWidth = dp(3.2f)
     }
 
     canvas.drawCircle(hubCx, hubCy, hubR + dp(4.5f), haloPaint)
@@ -1742,27 +1766,99 @@ internal fun renderWidgetLivePreviewBitmap(
     }
     val palette = GraphicPalette(
         cardFill = withAlpha(surfaceVariantColor, cardAlpha),
-        cardStroke = withAlpha(outlineColor, 95),
+        cardStroke = withAlpha(outlineColor, if (isDark) 46 else 42),
         hubFill = withAlpha(surfaceColor, cardAlpha),
         textPrimary = onSurfaceColor,
         textSecondary = onSurfaceVariantColor,
         isDark = isDark
     )
-    val previewSize = DpSize(widthDp.dp, (heightDp + 44f).dp)
+    // Add exact outer widget horizontal (20dp) and vertical+footer (56dp) insets so
+    // computeAverageGraphicLayout resolves availWdp == widthDp and availHdp == heightDp with zero distortion.
+    val previewSize = DpSize((widthDp + 20f).dp, (heightDp + 56f).dp)
     if (displayState.showAverage && displayState.nearestStations.isNotEmpty()) {
-        val slots = (displayState.nearestStations.map { WidgetStationSlot(it, true) } +
-            displayState.extraPinned.map { WidgetStationSlot(it, false) }).take(8)
+        val allSlots = displayState.nearestStations.map { WidgetStationSlot(it, true) } +
+            displayState.extraPinned.map { WidgetStationSlot(it, false) }
+        val slots = allSlots.take(8)
         val layout = computeAverageGraphicLayout(previewSize, slots.size)
-        return renderAverageGraphicBitmap(
-            context = context,
-            slots = slots,
-            layout = layout,
-            palette = palette,
-            metrics = displayState.metrics,
-            textScale = displayState.textScale,
-            stationTrends = displayState.stationTrends,
-            averageTrend = displayState.averageTrend
-        )
+        val isScrollMode = displayState.overflowMode == WidgetOverflowMode.SCROLL
+        val needsScrollable = if (isScrollMode) {
+            val sampleRect = layout.cardRectsDp.firstOrNull()
+            val cardsFit = sampleRect != null && slots.all { slot ->
+                measureRequiredCardHeightDp(
+                    station = slot.station,
+                    widthDp = sampleRect.width(),
+                    metrics = displayState.metrics,
+                    textScale = displayState.textScale
+                ) <= sampleRect.height() + 1f
+            }
+            val hubFits = doesHubFitAtReadableSize(
+                avgStations = displayState.nearestStations,
+                hubRDp = layout.hubRDp,
+                metrics = displayState.metrics,
+                textScale = displayState.textScale
+            )
+            allSlots.size > 8 || !cardsFit || !hubFits
+        } else {
+            false
+        }
+        if (!needsScrollable) {
+            return renderAverageGraphicBitmap(
+                context = context,
+                slots = slots,
+                layout = layout,
+                palette = palette,
+                metrics = displayState.metrics,
+                textScale = displayState.textScale,
+                stationTrends = displayState.stationTrends,
+                averageTrend = displayState.averageTrend
+            )
+        } else {
+            // Faithfully preview the scrollable Banner + Cards layout inside the preview viewport
+            val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
+            val wPx = (widthDp * density).toInt().coerceAtLeast(180)
+            val hPx = (heightDp * density).toInt().coerceAtLeast(90)
+            val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val dp: (Float) -> Float = { v -> v * density }
+            val gapDp = 6f
+            val bannerH = measureRequiredAverageBannerHeightDp(
+                avgStations = displayState.nearestStations,
+                widthDp = widthDp,
+                metrics = displayState.metrics,
+                textScale = displayState.textScale
+            )
+            val bannerBmp = renderAverageBannerBitmap(
+                context = context,
+                avgStations = displayState.nearestStations,
+                widthDp = widthDp,
+                heightDp = bannerH,
+                palette = palette,
+                metrics = displayState.metrics,
+                textScale = displayState.textScale,
+                averageTrend = displayState.averageTrend
+            )
+            canvas.drawBitmap(bannerBmp, null, RectF(0f, 0f, wPx.toFloat(), dp(bannerH)), null)
+            var cursorTop = bannerH + gapDp
+            val allCards = displayState.nearestStations + displayState.extraPinned
+            val cardH = allCards.maxOfOrNull {
+                measureRequiredCardHeightDp(it, widthDp, displayState.metrics, displayState.textScale)
+            } ?: 56f
+            for (station in allCards) {
+                if (cursorTop >= heightDp) break
+                drawStationCard(
+                    canvas = canvas,
+                    rect = RectF(0f, dp(cursorTop), wPx.toFloat(), dp(cursorTop + cardH)),
+                    station = station,
+                    palette = palette,
+                    metrics = displayState.metrics,
+                    dp = dp,
+                    textScale = displayState.textScale,
+                    trend = displayState.stationTrends[station.name]
+                )
+                cursorTop += cardH + gapDp
+            }
+            return bmp
+        }
     } else {
         val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
         val wPx = (widthDp * density).toInt().coerceAtLeast(180)
@@ -1776,10 +1872,17 @@ internal fun renderWidgetLivePreviewBitmap(
         val rows = if (useTwoCols) allCards.chunked(2) else allCards.map { listOf(it) }
         val gapDp = 6f
         val cardW = if (useTwoCols) (widthDp - gapDp) / 2f else widthDp
-        val rowH = ((heightDp - (rows.size - 1).coerceAtLeast(0) * gapDp) / rows.size.coerceAtLeast(1))
-            .coerceIn(32f, 160f)
+        val rowH = if (displayState.overflowMode == WidgetOverflowMode.SCROLL) {
+            allCards.maxOfOrNull {
+                measureRequiredCardHeightDp(it, cardW, displayState.metrics, displayState.textScale)
+            }?.coerceAtLeast(48f) ?: 56f
+        } else {
+            ((heightDp - (rows.size - 1).coerceAtLeast(0) * gapDp) / rows.size.coerceAtLeast(1))
+                .coerceIn(32f, 160f)
+        }
         rows.forEachIndexed { rIdx, rowStations ->
             val topDp = rIdx * (rowH + gapDp)
+            if (topDp >= heightDp) return@forEachIndexed
             rowStations.forEachIndexed { cIdx, station ->
                 val leftDp = cIdx * (cardW + gapDp)
                 drawStationCard(

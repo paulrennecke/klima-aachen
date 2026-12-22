@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -15,7 +14,7 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "de.paulrennecke.klimaaachen"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "de.paulrennecke.klimaaachen"
@@ -37,6 +36,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -56,11 +60,42 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
 base {
     archivesName.set("klima-aachen")
+}
+
+abstract class CopyChangelogAssetTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val changelogFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyChangelog() {
+        val outDir = outputDir.get().asFile
+        outDir.mkdirs()
+        val src = changelogFile.get().asFile
+        if (src.exists()) {
+            src.copyTo(File(outDir, "CHANGELOG.md"), overwrite = true)
+        }
+    }
+}
+
+val copyChangelogAssetTask = tasks.register<CopyChangelogAssetTask>("copyChangelogAsset") {
+    changelogFile.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            copyChangelogAssetTask,
+            CopyChangelogAssetTask::outputDir
+        )
+    }
 }
 
 // Also produce a stable filename (klima-aachen.apk) for direct latest-release GitHub download links
@@ -87,7 +122,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.0.1")
     
     // Compose
-    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

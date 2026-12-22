@@ -13,3 +13,8 @@
 -keep class de.paulrennecke.klimaaachen.SensorWidget {
     public <init>();
 }
+
+# Keep RoomDatabase subclasses & generated _Impl constructors (used by WorkManager's WorkDatabase)
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
