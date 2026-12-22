@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.0-beta.2
+- **Homescreen-Widget behoben:** Fehler in Release-Builds behoben, durch den das Widget nicht geladen werden konnte (R8-Schutzregeln für WorkManager/Glance, Lade-Layout sowie Update auf Jetpack Glance `1.2.0` & WorkManager `2.12.0`).
+- **Formatierter Änderungsverlauf:** Markdown-Hervorhebungen (`**fett**`, `*kursiv*`, `` `Code` ``) werden im Update-Dialog und im In-App-Changelog jetzt sauber dargestellt.
+- **Dokumentation & Build:** Überarbeitete README mit neuen App- und Widget-Screenshots sowie aktualisierte Build-Toolchain (AGP `9.5.3`, Gradle `9.9.4`).
+
 ## v1.2.0-beta.1
 - **Material 3 Expressive Redesign:** Überarbeiteter Karten-Header mit App-Logo als Info-Button, vernetzte Auswahlleisten, direkte Status-Icons für Fest/Relativ/Verlauf, einheitliche Flächen-Karten und sanfte Screen-Übergänge.
 - **Hintergrundkarten aus dem Klimanetz:** Zusätzlich zu OpenStreetMap jetzt auch *TopPlusOpen (Graustufen & Farbe)*, *Basemap.de Farbe* und *Luftbild NRW (DOP)* – inkl. sofortiger Offline-Kartenvorschau von Aachen im neuen Reiter **Karte & App**.

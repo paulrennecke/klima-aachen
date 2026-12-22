@@ -1,6 +1,6 @@
 # Klima Aachen
 
-Inoffizielle Android-App und Homescreen-Widget im **Material 3 Expressive**-Design für das offene Klimamessnetz der Stadt Aachen.
+Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der Stadt Aachen.
 
 > **Hinweis:** Dies ist ein privates Open-Source-Projekt und **kein offizielles Angebot der Stadt Aachen**. Alle Messwerte stammen aus den öffentlich zugänglichen Open-Data-Schnittstellen der Stadt Aachen – vielen Dank an die Stadt Aachen für die Bereitstellung dieser offenen Daten!
 
@@ -20,18 +20,18 @@ Die jeweils **neueste Version (Android-APK)** kannst du direkt hier herunterlade
 ### Homescreen-Widget
 
 <p align="center">
-  <img src="docs/screenshots/widget_homescreen.png" alt="Klima Aachen Homescreen-Widget" width="460" />
+  <img src="docs/screenshots/widget_homescreen.jpg" alt="Klima Aachen Homescreen-Widget" width="480" />
 </p>
 
 ### App-Ansichten
 
-| Live-Karte & Heatmap | Stationsdetails & Vergleich | Widget-Konfiguration | Kartenstile & App |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/map.png" alt="Interaktive Live-Karte mit relativem Farbverlauf-Overlay" width="210" /> | <img src="docs/screenshots/station_details.png" alt="Stationsdetails mit 24h-Verlauf und Mehrfach-Stationsvergleich" width="210" /> | <img src="docs/screenshots/settings_widgets.png" alt="Widget-Einstellungen mit Live-Vorschau" width="210" /> | <img src="docs/screenshots/settings_map_app.png" alt="Kartenstile, Hintergrundkarten und App-Einstellungen" width="210" /> |
+| Karte | Details | Verlauf | Windböen | Warnungen |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/map_temp.jpg" alt="Interaktive Live-Karte mit relativer Skala und Farbverlauf-Overlay" width="160" /> | <img src="docs/screenshots/station_details.jpg" alt="Stationsdetails mit aktuellen Messwerten und Stadtschnitt-Vergleich" width="160" /> | <img src="docs/screenshots/station_chart.jpg" alt="24-Stunden-Verlauf mit Stationsvergleich" width="160" /> | <img src="docs/screenshots/map_gusts.jpg" alt="Live-Karte im Windböen-Modus mit Windrichtungs-Pfeilen" width="160" /> | <img src="docs/screenshots/settings_alerts.jpg" alt="Schwellenwert-Warnungen für Hitze, Frost und Windböen" width="160" /> |
 
 ## Funktionen
 
-- **Interaktive Live-Karte (Material 3 Expressive)**
+- **Interaktive Live-Karte**
   - Anzeige aller aktiven Klimastationen im Stadtgebiet Aachen mit vollen Nachkommastellen für **Temperatur**, **Wind**, **Böen**, **Luftfeuchtigkeit** und **Sonneneinstrahlung** – inkl. **Windrichtungs-Pfeilen** im Wind-/Böen-Modus.
   - **5 Hintergrundkarten wählbar:** OpenStreetMap sowie alle offiziellen Karten des Aachener Klimanetz-Portals (**TopPlusOpen Graustufen**, **TopPlusOpen Farbe**, **Basemap.de Farbe**, **Luftbild NRW DOP**) inkl. Offline-Vorschau von Aachen in den Einstellungen.
   - **Kartenstil & Kontrast:** Kartenstil wahlweise auf **Auto**, **Hell** oder **Dunkel** (farbtonerhaltender Dark-Mode inkl. abgedunkelter Stationen) sowie konfigurierbare Schriftfarbe (**Auto**, **Hell**, **Dunkel**) auf den Stations-Markern.
