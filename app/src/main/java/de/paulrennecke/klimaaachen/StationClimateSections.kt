@@ -81,7 +81,8 @@ internal fun formatIsoTimestampLocal(iso: String): String? {
     if (iso.isBlank()) return null
     val patterns = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
     )
     for (p in patterns) {
         try {
@@ -103,6 +104,8 @@ fun StationDetails(
     station: Sensor,
     allStations: List<Sensor>,
     airQualityStations: List<LanuvAirQualityStation>,
+    rwthPhysikStation: RwthPhysikStation? = null,
+    dwdOrsbachStation: DwdOrsbachStation? = null,
     stationTrends: Map<String, Int>,
     referenceLocation: GeoPoint,
     onPinnedChanged: (String, Boolean) -> Unit
@@ -208,6 +211,8 @@ fun StationDetails(
             primaryIsNrw = false,
             allStations = allStations,
             airQualityStations = airQualityStations,
+            rwthPhysikStation = rwthPhysikStation,
+            dwdOrsbachStation = dwdOrsbachStation,
             detailsScrollState = detailsScrollState
         )
     }
@@ -540,7 +545,9 @@ private data class CompareCandidateItem(
     val name: String,
     val temperature: Double?,
     val isPinned: Boolean,
-    val isNrw: Boolean
+    val isNrw: Boolean,
+    val isRwth: Boolean = false,
+    val isDwd: Boolean = false
 )
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -551,6 +558,8 @@ internal fun StationClimateHistoryCompareCard(
     primaryIsNrw: Boolean,
     allStations: List<Sensor>,
     airQualityStations: List<LanuvAirQualityStation>,
+    rwthPhysikStation: RwthPhysikStation? = null,
+    dwdOrsbachStation: DwdOrsbachStation? = null,
     detailsScrollState: ScrollState
 ) {
     val context = LocalContext.current
@@ -579,7 +588,7 @@ internal fun StationClimateHistoryCompareCard(
             .maxByOrNull { it.temperature!! }
     }
 
-    val compareCandidates = remember(allStations, airQualityStations, primaryKey) {
+    val compareCandidates = remember(allStations, airQualityStations, rwthPhysikStation, dwdOrsbachStation, primaryKey) {
         val pinnedSet = KlimaStore.pinnedStations(context)
         val nrwCandidates = airQualityStations
             .filter { it.hasClimateData && it.compareKey != primaryKey }
@@ -592,6 +601,30 @@ internal fun StationClimateHistoryCompareCard(
                     isNrw = true
                 )
             }
+        val rwthCandidates = listOfNotNull(
+            rwthPhysikStation?.takeIf { it.compareKey != primaryKey }?.let { rwth ->
+                CompareCandidateItem(
+                    key = rwth.compareKey,
+                    name = rwth.name,
+                    temperature = rwth.temperature,
+                    isPinned = rwth.name in pinnedSet,
+                    isNrw = false,
+                    isRwth = true
+                )
+            }
+        )
+        val dwdCandidates = listOfNotNull(
+            dwdOrsbachStation?.takeIf { it.compareKey != primaryKey }?.let { dwd ->
+                CompareCandidateItem(
+                    key = dwd.compareKey,
+                    name = dwd.name,
+                    temperature = dwd.temperature,
+                    isPinned = dwd.name in pinnedSet,
+                    isNrw = false,
+                    isDwd = true
+                )
+            }
+        )
         val cityCandidates = allStations
             .filter { it.name != primaryKey }
             .sortedWith(compareByDescending<Sensor> { it.isPinned }.thenBy { it.name })
@@ -604,11 +637,12 @@ internal fun StationClimateHistoryCompareCard(
                     isNrw = false
                 )
             }
-        val pinnedAll = (cityCandidates.filter { it.isPinned } + nrwCandidates.filter { it.isPinned })
+        val externalAll = nrwCandidates + rwthCandidates + dwdCandidates
+        val pinnedAll = (cityCandidates.filter { it.isPinned } + externalAll.filter { it.isPinned })
             .sortedBy { it.name }
-        val unpinnedNrw = nrwCandidates.filterNot { it.isPinned }
+        val unpinnedExt = externalAll.filterNot { it.isPinned }
         val unpinnedCity = cityCandidates.filterNot { it.isPinned }
-        pinnedAll + unpinnedNrw + unpinnedCity
+        pinnedAll + unpinnedExt + unpinnedCity
     }
 
     LaunchedEffect(primaryKey) {
@@ -958,7 +992,9 @@ internal fun StationClimateHistoryCompareCard(
             if (q.isEmpty()) compareCandidates
             else compareCandidates.filter {
                 it.name.lowercase(Locale.GERMANY).contains(q) ||
-                    (it.isNrw && ("nrw".contains(q) || "lanuk".contains(q)))
+                    (it.isNrw && ("nrw".contains(q) || "lanuk".contains(q))) ||
+                    (it.isRwth && "rwth".contains(q)) ||
+                    (it.isDwd && "dwd".contains(q))
             }
         }
         val cityAvgTarget = CompareTarget(KlimaApi.CITY_AVERAGE_KEY, "Ø Stadt Aachen")
@@ -1101,6 +1137,10 @@ internal fun StationClimateHistoryCompareCard(
                                         )
                                         if (candidate.isNrw) {
                                             SubtleNrwPill()
+                                        } else if (candidate.isRwth) {
+                                            SubtleRwthPill()
+                                        } else if (candidate.isDwd) {
+                                            SubtleDwdPill()
                                         }
                                     }
                                     candidate.temperature?.let { temp ->

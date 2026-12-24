@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
@@ -67,6 +69,8 @@ internal data class LocalOverviewSnapshot(
         MapMetric.GUST -> gust
         MapMetric.HUMIDITY -> humidity
         MapMetric.SOLAR -> solarRadiation
+        MapMetric.PRESSURE -> pressure
+        else -> null
     }
 }
 
@@ -310,10 +314,25 @@ private data class OverviewMiniChip(
     val targetMetric: MapMetric?
 )
 
+private data class PinnedOverviewEntry(
+    val sensor: Sensor,
+    val aqStation: LanuvAirQualityStation? = null,
+    val rwthStation: RwthPhysikStation? = null,
+    val klimageoStation: RwthKlimageoStation? = null,
+    val dwdStation: DwdOrsbachStation? = null,
+    val edkaStation: EdkaStation? = null,
+    val trend: Int? = null
+)
+
+private data class OverviewMetricEntry(
+    val sensor: Sensor,
+    val onClick: () -> Unit
+)
+
 /**
  * "Mein Aachen – Live-Überblick" dashboard bottom sheet synthesizing local microclimate
- * across all 5 metrics (Temp, Wind, Böen, Feuchte, Sonne) using the same icons & color scale
- * as the map header, plus LANUK NRW air quality & rainfall, city-wide extremes, pinned favorites,
+ * across all global MapMetric options (synchronized with the map header), plus DWD weather alerts,
+ * Pollen/UV index, LANUK NRW air quality & rainfall, city-wide extremes, pinned favorites,
  * and all 7 Aachen districts ranked by the active metric.
  */
 @Composable
@@ -321,22 +340,38 @@ internal fun OverviewDashboardSheet(
     stations: List<Sensor>,
     districts: List<AachenDistrict>,
     airQualityStations: List<LanuvAirQualityStation>,
+    rwthPhysikStation: RwthPhysikStation? = null,
+    rwthKlimageoStations: List<RwthKlimageoStation> = emptyList(),
+    dwdOrsbachStation: DwdOrsbachStation? = null,
+    edkaStation: EdkaStation? = null,
+    communityStations: List<CommunitySensorStation> = emptyList(),
+    totalStationCount: Int = stations.size,
+    dwdAlerts: List<DwdAlert> = emptyList(),
+    dwdHealth: DwdHealthSummary? = null,
     referenceLocation: GeoPoint,
     hasGps: Boolean,
-    initialMetric: MapMetric,
+    selectedMetric: MapMetric,
+    onSelectMetric: (MapMetric) -> Unit,
+    showInlineMetricSelector: Boolean = false,
+    onClose: (() -> Unit)? = null,
     stationCount: Int,
     onStationCountChange: (Int) -> Unit,
     trends: Map<String, Int>,
     lastRefreshMs: Long,
     onSelectStation: (Sensor) -> Unit,
     onSelectAirQualityStation: (LanuvAirQualityStation) -> Unit,
+    onSelectRwthPhysikStation: (RwthPhysikStation) -> Unit = {},
+    onSelectRwthKlimageoStation: (RwthKlimageoStation) -> Unit = {},
+    onSelectDwdOrsbachStation: (DwdOrsbachStation) -> Unit = {},
+    onSelectEdkaStation: (EdkaStation) -> Unit = {},
+    onSelectCommunityStation: (CommunitySensorStation) -> Unit = {},
+    onOpenDwdAlerts: () -> Unit = {},
     onSelectDistrictOnMap: (AachenDistrict) -> Unit,
     onOpenFullStationList: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val cs = MaterialTheme.colorScheme
     val nowMs = remember { System.currentTimeMillis() }
-    var selectedMetric by remember(initialMetric) { mutableStateOf(initialMetric) }
 
     val freshStations = remember(stations, nowMs) {
         stations.filter { !it.isStale(nowMs) }.ifEmpty { stations }
@@ -354,21 +389,76 @@ internal fun OverviewDashboardSheet(
     val nearestDistrict = remember(primaryNearest) {
         primaryNearest?.let { AachenDistricts.findDistrict(context, it.lat, it.lon)?.shortName }
     }
-    val cityAvgForMetric = remember(freshStations, selectedMetric) {
-        freshStations.mapNotNull { selectedMetric.extractValue(it) }.takeIf { it.isNotEmpty() }?.average()
+    // Combined live station pool (used when the active metric is measured by external sources like PM10/PM2.5/NO2/Rain)
+    val allMetricEntries = remember(
+        freshStations,
+        airQualityStations,
+        rwthPhysikStation,
+        rwthKlimageoStations,
+        dwdOrsbachStation,
+        edkaStation,
+        communityStations,
+        referenceLocation
+    ) {
+        buildList {
+            freshStations.forEach { s ->
+                val withDist = s.copy(
+                    distanceKm = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, s.lat, s.lon)
+                )
+                add(OverviewMetricEntry(withDist) { onSelectStation(s) })
+            }
+            airQualityStations.filter { !it.isPassiveSampler }.forEach { aq ->
+                val s = aq.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectAirQualityStation(aq) })
+            }
+            rwthPhysikStation?.let { rwth ->
+                val s = rwth.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectRwthPhysikStation(rwth) })
+            }
+            rwthKlimageoStations.filter { it.hasAnyReading }.forEach { kg ->
+                val s = kg.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectRwthKlimageoStation(kg) })
+            }
+            dwdOrsbachStation?.let { dwd ->
+                val s = dwd.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectDwdOrsbachStation(dwd) })
+            }
+            edkaStation?.let { edka ->
+                val s = edka.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectEdkaStation(edka) })
+            }
+            communityStations.forEach { sc ->
+                val s = sc.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+                add(OverviewMetricEntry(s) { onSelectCommunityStation(sc) })
+            }
+        }
     }
-    val minStation = remember(freshStations, selectedMetric) {
-        freshStations.filter { selectedMetric.extractValue(it) != null }
-            .minByOrNull { selectedMetric.extractValue(it)!! }
+    val activeMetricPool = remember(freshStations, allMetricEntries, selectedMetric) {
+        val cityWithMetric = freshStations.filter { selectedMetric.extractValue(it) != null }
+        if (cityWithMetric.isNotEmpty()) {
+            cityWithMetric.map { s -> OverviewMetricEntry(s) { onSelectStation(s) } }
+        } else {
+            allMetricEntries.filter { selectedMetric.extractValue(it.sensor) != null }
+        }
     }
-    val maxStation = remember(freshStations, selectedMetric) {
-        freshStations.filter { selectedMetric.extractValue(it) != null }
-            .maxByOrNull { selectedMetric.extractValue(it)!! }
+    val nearestExternalForMetric = remember(allMetricEntries, selectedMetric) {
+        allMetricEntries
+            .filter { selectedMetric.extractValue(it.sensor) != null }
+            .minByOrNull { it.sensor.distanceKm }
     }
-    val pinnedNames = remember(stations, airQualityStations) {
+    val cityAvgForMetric = remember(activeMetricPool, selectedMetric) {
+        activeMetricPool.mapNotNull { selectedMetric.extractValue(it.sensor) }.takeIf { it.isNotEmpty() }?.average()
+    }
+    val minEntry = remember(activeMetricPool, selectedMetric) {
+        activeMetricPool.minByOrNull { selectedMetric.extractValue(it.sensor)!! }
+    }
+    val maxEntry = remember(activeMetricPool, selectedMetric) {
+        activeMetricPool.maxByOrNull { selectedMetric.extractValue(it.sensor)!! }
+    }
+    val pinnedNames = remember(stations, airQualityStations, rwthPhysikStation, rwthKlimageoStations, dwdOrsbachStation, edkaStation) {
         KlimaStore.pinnedStations(context)
     }
-    val pinnedEntries = remember(stations, airQualityStations, referenceLocation, pinnedNames) {
+    val pinnedEntries = remember(stations, airQualityStations, rwthPhysikStation, rwthKlimageoStations, dwdOrsbachStation, edkaStation, referenceLocation, pinnedNames) {
         val cityItems = stations
             .filter { it.isPinned || it.name in pinnedNames }
             .map { s ->
@@ -376,16 +466,45 @@ internal fun OverviewDashboardSheet(
                     distanceKm = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, s.lat, s.lon),
                     isPinned = true
                 )
-                Triple(withDist, null as LanuvAirQualityStation?, trends[s.name])
+                PinnedOverviewEntry(sensor = withDist, trend = trends[s.name])
             }
-        val cityNames = cityItems.mapTo(mutableSetOf()) { it.first.name }
+        val usedNames = cityItems.mapTo(mutableSetOf()) { it.sensor.name }
         val nrwItems = airQualityStations
-            .filter { it.hasClimateData && it.name in pinnedNames && it.name !in cityNames }
+            .filter { it.hasClimateData && it.name in pinnedNames && it.name !in usedNames }
             .map { aq ->
+                usedNames.add(aq.name)
                 val sensor = aq.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude, isPinned = true)
-                Triple(sensor, aq as LanuvAirQualityStation?, aq.temperatureTrend())
+                PinnedOverviewEntry(sensor = sensor, aqStation = aq, trend = aq.temperatureTrend())
             }
-        (cityItems + nrwItems).sortedBy { it.first.distanceKm }
+        val rwthItem = rwthPhysikStation
+            ?.takeIf { it.name in pinnedNames && it.name !in usedNames }
+            ?.let { rwth ->
+                usedNames.add(rwth.name)
+                val sensor = rwth.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude, isPinned = true)
+                PinnedOverviewEntry(sensor = sensor, rwthStation = rwth)
+            }
+        val klimageoItems = rwthKlimageoStations
+            .filter { it.name in pinnedNames && it.name !in usedNames }
+            .map { kg ->
+                usedNames.add(kg.name)
+                val sensor = kg.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude, isPinned = true)
+                PinnedOverviewEntry(sensor = sensor, klimageoStation = kg)
+            }
+        val dwdItem = dwdOrsbachStation
+            ?.takeIf { it.name in pinnedNames && it.name !in usedNames }
+            ?.let { dwd ->
+                usedNames.add(dwd.name)
+                val sensor = dwd.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude, isPinned = true)
+                PinnedOverviewEntry(sensor = sensor, dwdStation = dwd)
+            }
+        val edkaItem = edkaStation
+            ?.takeIf { it.name in pinnedNames && it.name !in usedNames }
+            ?.let { edka ->
+                usedNames.add(edka.name)
+                val sensor = edka.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude, isPinned = true)
+                PinnedOverviewEntry(sensor = sensor, edkaStation = edka)
+            }
+        (cityItems + nrwItems + klimageoItems + listOfNotNull(rwthItem, dwdItem, edkaItem)).sortedBy { it.sensor.distanceKm }
     }
     val districtSummaries = remember(districts, stations, selectedMetric) {
         computeDistrictSummaries(districts, stations, selectedMetric)
@@ -450,88 +569,157 @@ internal fun OverviewDashboardSheet(
                     )
                 }
             }
-            FilledTonalButton(
-                onClick = onOpenFullStationList,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Sensors,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = "Alle (${stations.size})",
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-
-        // Connected 5-metric selector matching the map header & icons identically
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            val metrics = MapMetric.entries
-            val shapeSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
-            metrics.forEachIndexed { idx, metric ->
-                val sel = selectedMetric == metric
-                val startR by animateDpAsState(
-                    targetValue = if (sel || idx == 0) 16.dp else 6.dp,
-                    animationSpec = shapeSpring,
-                    label = "ovMetricStartR"
-                )
-                val endR by animateDpAsState(
-                    targetValue = if (sel || idx == metrics.lastIndex) 16.dp else 6.dp,
-                    animationSpec = shapeSpring,
-                    label = "ovMetricEndR"
-                )
-                val bg by animateColorAsState(
-                    targetValue = if (sel) cs.primaryContainer else cs.surfaceContainerHighest,
-                    label = "ovMetricBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                    label = "ovMetricFg"
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
-                        .background(bg)
-                        .clickable { selectedMetric = metric },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                FilledTonalButton(
+                    onClick = onOpenFullStationList,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(
-                        imageVector = metric.icon,
-                        contentDescription = metric.label,
-                        tint = fg,
-                        modifier = Modifier.size(17.dp)
+                        imageVector = Icons.Default.Sensors,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = metric.shortLabel,
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                        color = fg,
-                        maxLines = 1,
-                        softWrap = false
+                        text = "Alle ($totalStationCount)",
+                        style = MaterialTheme.typography.labelLarge
                     )
+                }
+                if (onClose != null) {
+                    FilledTonalIconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(34.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = cs.surfaceContainerHighest,
+                            contentColor = cs.onSurfaceVariant
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Schließen",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // 1) HERO CARD: "Direkt bei dir" (Local Microclimate – 1 nearest station or Ø average of 2..5)
+        // Official DWD Weather Alerts banner (or calm status chip when clear)
+        if (dwdAlerts.isNotEmpty()) {
+            DwdAlertMapBanner(
+                alerts = dwdAlerts,
+                onClick = onOpenDwdAlerts,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Surface(
+                onClick = onOpenDwdAlerts,
+                shape = RoundedCornerShape(14.dp),
+                color = cs.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = Color(0xFF2E7D32),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Keine amtlichen Wetterwarnungen für Aachen",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SubtleDwdPill()
+                }
+            }
+        }
+
+        // Synchronized scrollable metric selector (hidden when embedded seamlessly below the global map header)
+        if (showInlineMetricSelector) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val metrics = MapMetric.entries
+                val shapeSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
+                metrics.forEachIndexed { idx, metric ->
+                    val sel = selectedMetric == metric
+                    val startR by animateDpAsState(
+                        targetValue = if (sel || idx == 0) 16.dp else 6.dp,
+                        animationSpec = shapeSpring,
+                        label = "ovMetricStartR"
+                    )
+                    val endR by animateDpAsState(
+                        targetValue = if (sel || idx == metrics.lastIndex) 16.dp else 6.dp,
+                        animationSpec = shapeSpring,
+                        label = "ovMetricEndR"
+                    )
+                    val bg by animateColorAsState(
+                        targetValue = if (sel) cs.primaryContainer else cs.surfaceContainerHighest,
+                        label = "ovMetricBg"
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                        label = "ovMetricFg"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
+                            .background(bg)
+                            .clickable { onSelectMetric(metric) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = metric.icon,
+                            contentDescription = metric.label,
+                            tint = fg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = metric.shortLabel,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1) HERO CARD: "Direkt bei dir" (Local Microclimate – 1 nearest station or Ø average of 2..5, plus live fallback for PM10/PM2.5/NO2/Rain)
         if (localSnapshot != null && primaryNearest != null) {
             val selectedList = localSnapshot.selectedStations
-            val isAvg = localSnapshot.isAverage
-            val heroVal = localSnapshot.valueFor(selectedMetric)
+            val localVal = localSnapshot.valueFor(selectedMetric)
+            val usingExternalFallback = localVal == null && nearestExternalForMetric != null
+            val isAvg = !usingExternalFallback && localSnapshot.isAverage
+            val heroVal = localVal ?: nearestExternalForMetric?.let { selectedMetric.extractValue(it.sensor) }
             val heroColor = metricComposeColor(selectedMetric, heroVal)
+            val heroTitleStation = if (usingExternalFallback) nearestExternalForMetric!!.sensor.name else primaryNearest.name
+            val heroClick: (() -> Unit)? = when {
+                usingExternalFallback -> nearestExternalForMetric?.onClick
+                !isAvg -> ({ onSelectStation(primaryNearest) })
+                else -> null
+            }
             val trend = if (selectedMetric == MapMetric.TEMPERATURE) localSnapshot.trend else null
             val trendText = when {
                 trend == null -> null
@@ -539,7 +727,7 @@ internal fun OverviewDashboardSheet(
                 trend < 0 -> "↘ fallend"
                 else -> "→ stabil"
             }
-            val delta = if (heroVal != null && cityAvgForMetric != null) {
+            val delta = if (heroVal != null && cityAvgForMetric != null && activeMetricPool.size > 1) {
                 heroVal - cityAvgForMetric
             } else null
 
@@ -562,10 +750,10 @@ internal fun OverviewDashboardSheet(
                             modifier = Modifier
                                 .weight(1f)
                                 .then(
-                                    if (!isAvg) {
+                                    if (heroClick != null) {
                                         Modifier
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onSelectStation(primaryNearest) }
+                                            .clickable(onClick = heroClick)
                                     } else Modifier
                                 ),
                             verticalArrangement = Arrangement.spacedBy(1.dp)
@@ -584,7 +772,7 @@ internal fun OverviewDashboardSheet(
                                     text = if (isAvg) {
                                         "Bei dir · Ø ${selectedList.size} Stationen"
                                     } else {
-                                        "Bei dir · ${primaryNearest.name}"
+                                        "Bei dir · $heroTitleStation"
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
@@ -593,7 +781,7 @@ internal fun OverviewDashboardSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (!isAvg) {
+                                if (heroClick != null) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         contentDescription = "Stationsdetails öffnen",
@@ -606,11 +794,15 @@ internal fun OverviewDashboardSheet(
                             val maxDist = selectedList.last().distanceKm
                             Text(
                                 text = buildString {
-                                    if (!nearestDistrict.isNullOrBlank()) append("$nearestDistrict · ")
-                                    if (isAvg) {
-                                        append("Mittelwert (${formatNum(minDist, 1)}–${formatNum(maxDist, 1)} km)")
+                                    if (usingExternalFallback) {
+                                        append("Nächste ${selectedMetric.shortLabel}-Messstelle · ${formatNum(nearestExternalForMetric!!.sensor.distanceKm, 1)} km")
                                     } else {
-                                        append("${formatNum(primaryNearest.distanceKm, 1)} km entfernt")
+                                        if (!nearestDistrict.isNullOrBlank()) append("$nearestDistrict · ")
+                                        if (isAvg) {
+                                            append("Mittelwert (${formatNum(minDist, 1)}–${formatNum(maxDist, 1)} km)")
+                                        } else {
+                                            append("${formatNum(primaryNearest.distanceKm, 1)} km entfernt")
+                                        }
                                     }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -660,10 +852,10 @@ internal fun OverviewDashboardSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (!isAvg) {
+                                if (heroClick != null) {
                                     Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onSelectStation(primaryNearest) }
+                                        .clickable(onClick = heroClick)
                                 } else Modifier
                             ),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -791,6 +983,38 @@ internal fun OverviewDashboardSheet(
                                         )
                                     }
                                 }
+                                MapMetric.PRESSURE -> {
+                                    localSnapshot.temperature?.let {
+                                        Text(
+                                            text = "Temp ${formatNum(it, 1)} °C",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = cs.onSurface
+                                        )
+                                    }
+                                    localSnapshot.humidity?.let {
+                                        Text(
+                                            text = "Feuchte ${formatNum(it, 0)} %",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                MapMetric.PM10, MapMetric.PM25, MapMetric.NO2, MapMetric.RAIN -> {
+                                    localSnapshot.temperature?.let {
+                                        Text(
+                                            text = "Bei dir ${formatNum(it, 1)} °C",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = cs.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = "${activeMetricPool.size} Messstellen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -802,6 +1026,7 @@ internal fun OverviewDashboardSheet(
                             MapMetric.WIND, MapMetric.GUST -> 0.15
                             MapMetric.HUMIDITY -> 1.0
                             MapMetric.SOLAR -> 5.0
+                            else -> 0.5
                         }
                         val sign = if (delta >= 0) "+" else ""
                         val word = when (selectedMetric) {
@@ -810,6 +1035,7 @@ internal fun OverviewDashboardSheet(
                             MapMetric.GUST -> if (delta > eps) "böiger als Stadtschnitt" else if (delta < -eps) "ruhiger als Stadtschnitt" else ""
                             MapMetric.HUMIDITY -> if (delta > eps) "feuchter als Stadtschnitt" else if (delta < -eps) "trockener als Stadtschnitt" else ""
                             MapMetric.SOLAR -> if (delta > eps) "sonniger als Stadtschnitt" else if (delta < -eps) "schattiger als Stadtschnitt" else ""
+                            else -> if (delta > eps) "über Stadtschnitt" else if (delta < -eps) "unter Stadtschnitt" else ""
                         }
                         val accentHigh = if (selectedMetric.invertRelativeGradient) Color(0xFF1E88E5) else Color(0xFFE53935)
                         val accentLow = if (selectedMetric.invertRelativeGradient) Color(0xFFFB8C00) else Color(0xFF1E88E5)
@@ -863,9 +1089,9 @@ internal fun OverviewDashboardSheet(
                         if (selectedMetric != MapMetric.SOLAR && size < 4) {
                             if ((localSnapshot.solarRadiation ?: 0.0) >= 10.0) {
                                 add(OverviewMiniChip("Sonne", "${formatNum(localSnapshot.solarRadiation, 0)} W/m²", Icons.Default.WbSunny, MapMetric.SOLAR))
-                            } else {
+                            } else if (selectedMetric != MapMetric.PRESSURE) {
                                 localSnapshot.pressure?.let {
-                                    add(OverviewMiniChip("Druck", "${formatNum(it, 0)} hPa", Icons.Default.Speed, null))
+                                    add(OverviewMiniChip("Druck", "${formatNum(it, 0)} hPa", Icons.Default.Speed, MapMetric.PRESSURE))
                                 }
                             }
                         }
@@ -878,7 +1104,7 @@ internal fun OverviewDashboardSheet(
                         ) {
                             otherChips.forEach { chip ->
                                 Surface(
-                                    onClick = { chip.targetMetric?.let { selectedMetric = it } },
+                                    onClick = { chip.targetMetric?.let { onSelectMetric(it) } },
                                     enabled = chip.targetMetric != null,
                                     shape = RoundedCornerShape(12.dp),
                                     color = cs.surfaceContainerHigh,
@@ -967,9 +1193,11 @@ internal fun OverviewDashboardSheet(
         }
 
         // 2) CITY-WIDE METRIC SPREAD ACROSS AACHEN (adapts dynamically to active metric & uses matching icons)
+        val minStation = minEntry?.sensor
+        val maxStation = maxEntry?.sensor
         val minVal = minStation?.let { selectedMetric.extractValue(it) }
         val maxVal = maxStation?.let { selectedMetric.extractValue(it) }
-        if (minStation != null && maxStation != null && minVal != null && maxVal != null && minStation.name != maxStation.name) {
+        if (minEntry != null && maxEntry != null && minStation != null && maxStation != null && minVal != null && maxVal != null && minStation.name != maxStation.name) {
             val spread = maxVal - minVal
             val lowLabel = when (selectedMetric) {
                 MapMetric.TEMPERATURE -> "Kühlste"
@@ -977,6 +1205,7 @@ internal fun OverviewDashboardSheet(
                 MapMetric.GUST -> "Schwächste"
                 MapMetric.HUMIDITY -> "Trockenste"
                 MapMetric.SOLAR -> "Schattigste"
+                else -> "Niedrigste"
             }
             val highLabel = when (selectedMetric) {
                 MapMetric.TEMPERATURE -> "Wärmste"
@@ -984,6 +1213,7 @@ internal fun OverviewDashboardSheet(
                 MapMetric.GUST -> "Stärkste Böe"
                 MapMetric.HUMIDITY -> "Feuchteste"
                 MapMetric.SOLAR -> "Sonnigste"
+                else -> "Höchste"
             }
             val lowIcon = if (selectedMetric == MapMetric.TEMPERATURE) Icons.Default.AcUnit else selectedMetric.icon
             val highIcon = if (selectedMetric == MapMetric.TEMPERATURE) Icons.Default.Whatshot else selectedMetric.icon
@@ -1043,7 +1273,7 @@ internal fun OverviewDashboardSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            onClick = { onSelectStation(minStation) },
+                            onClick = minEntry.onClick,
                             shape = RoundedCornerShape(12.dp),
                             color = cs.surfaceContainerHigh,
                             modifier = Modifier.weight(1f)
@@ -1077,7 +1307,7 @@ internal fun OverviewDashboardSheet(
                             }
                         }
                         Surface(
-                            onClick = { onSelectStation(maxStation) },
+                            onClick = maxEntry.onClick,
                             shape = RoundedCornerShape(12.dp),
                             color = cs.surfaceContainerHigh,
                             modifier = Modifier.weight(1f)
@@ -1148,15 +1378,28 @@ internal fun OverviewDashboardSheet(
                         color = cs.onSurfaceVariant
                     )
                 } else {
-                    pinnedEntries.forEach { (s, aqStation, itemTrend) ->
+                    pinnedEntries.forEach { entry ->
+                        val s = entry.sensor
+                        val aqStation = entry.aqStation
+                        val rwthStation = entry.rwthStation
+                        val klimageoStation = entry.klimageoStation
+                        val dwdStation = entry.dwdStation
+                        val edkaSt = entry.edkaStation
+                        val itemTrend = entry.trend
                         val v = selectedMetric.extractValue(s)
                         val arrow = if (selectedMetric == MapMetric.TEMPERATURE) {
                             itemTrend?.let { " ${trendArrow(it)}" }.orEmpty()
                         } else ""
                         Surface(
                             onClick = {
-                                if (aqStation != null) onSelectAirQualityStation(aqStation)
-                                else onSelectStation(s)
+                                when {
+                                    dwdStation != null -> onSelectDwdOrsbachStation(dwdStation)
+                                    edkaSt != null -> onSelectEdkaStation(edkaSt)
+                                    klimageoStation != null -> onSelectRwthKlimageoStation(klimageoStation)
+                                    rwthStation != null -> onSelectRwthPhysikStation(rwthStation)
+                                    aqStation != null -> onSelectAirQualityStation(aqStation)
+                                    else -> onSelectStation(s)
+                                }
                             },
                             shape = RoundedCornerShape(13.dp),
                             color = cs.surfaceContainerHigh,
@@ -1182,8 +1425,11 @@ internal fun OverviewDashboardSheet(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (aqStation != null) {
-                                            SubtleNrwPill()
+                                        when {
+                                            aqStation != null -> SubtleNrwPill()
+                                            rwthStation != null || klimageoStation != null -> SubtleRwthPill()
+                                            dwdStation != null -> SubtleDwdPill()
+                                            edkaSt != null -> SubtleEdkaPill()
                                         }
                                     }
                                     Text(
@@ -1466,6 +1712,11 @@ internal fun OverviewDashboardSheet(
                     }
                 }
             }
+        }
+
+        // 6) POLLENFLUG & UV-INDEX (DWD Open Data)
+        if (dwdHealth != null && (dwdHealth.pollen != null || dwdHealth.uv != null)) {
+            DwdPollenUvOverviewCard(health = dwdHealth)
         }
     }
 }

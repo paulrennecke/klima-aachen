@@ -455,6 +455,8 @@ internal fun AirQualityDetailSheet(
     station: LanuvAirQualityStation,
     allStations: List<Sensor>,
     allAirQualityStations: List<LanuvAirQualityStation>,
+    rwthPhysikStation: RwthPhysikStation? = null,
+    dwdOrsbachStation: DwdOrsbachStation? = null,
     referenceLocation: GeoPoint,
     onPinnedChanged: (String, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -650,6 +652,8 @@ internal fun AirQualityDetailSheet(
                 primaryIsNrw = true,
                 allStations = allStations,
                 airQualityStations = allAirQualityStations,
+                rwthPhysikStation = rwthPhysikStation,
+                dwdOrsbachStation = dwdOrsbachStation,
                 detailsScrollState = detailsScrollState
             )
         }

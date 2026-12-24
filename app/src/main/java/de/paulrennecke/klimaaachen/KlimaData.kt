@@ -74,7 +74,11 @@ data class Sensor(
     val solarRadiation: Double?,
     val observedAtHelix: String = "",
     val observedAtWind: String = "",
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val pm10: Double? = null,
+    val pm25: Double? = null,
+    val no2: Double? = null,
+    val rainMm: Double? = null
 ) {
     fun observedTimestampMillis(): Long? {
         val h = parseIsoTimestampMillis(observedAtHelix)
@@ -99,7 +103,8 @@ fun parseIsoTimestampMillis(iso: String): Long? {
     if (iso.isBlank()) return null
     val patterns = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
     )
     for (p in patterns) {
         try {
@@ -196,6 +201,11 @@ enum class MapMarkerTextMode(val key: String, val label: String) {
     AUTO("auto", "Auto"),
     LIGHT("light", "Hell"),
     DARK("dark", "Dunkel")
+}
+
+enum class MissingMetricDisplayMode(val key: String, val label: String) {
+    HIDE("hide", "Ausblenden"),
+    DIMMED("dimmed", "Ausgrauen")
 }
 
 enum class MapThemeMode(val key: String, val label: String) {
@@ -622,6 +632,80 @@ object KlimaStore {
         prefs(c).edit().putBoolean("mapPassiveNo2Enabled", enabled).commit()
     }
 
+    fun isMapKlimanetzEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapKlimanetzEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapKlimanetzEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapKlimanetzEnabled", enabled).commit()
+    }
+
+    fun isMapLocationMarkersEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapLocationMarkersEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapLocationMarkersEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapLocationMarkersEnabled", enabled).commit()
+    }
+
+    fun isMapRwthPhysikEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapRwthPhysikEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapRwthPhysikEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapRwthPhysikEnabled", enabled).commit()
+    }
+
+    fun isMapDwdEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapDwdEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapDwdEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapDwdEnabled", enabled).commit()
+    }
+
+    fun isMapEdkaEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapEdkaEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapEdkaEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapEdkaEnabled", enabled).commit()
+    }
+
+    fun isMapRadarEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapRadarEnabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapRadarEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapRadarEnabled", enabled).commit()
+    }
+
+    fun isMapCommunityEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapCommunityEnabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapCommunityEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapCommunityEnabled", enabled).commit()
+    }
+
+    fun isMapMeteoRegionEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapMeteoRegionEnabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapMeteoRegionEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapMeteoRegionEnabled", enabled).commit()
+    }
+
+    fun missingMetricDisplayMode(c: Context): MissingMetricDisplayMode {
+        val raw = prefs(c).getString("missingMetricDisplayMode", MissingMetricDisplayMode.HIDE.key)
+        return MissingMetricDisplayMode.entries.firstOrNull { it.key == raw } ?: MissingMetricDisplayMode.HIDE
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setMissingMetricDisplayMode(c: Context, mode: MissingMetricDisplayMode) {
+        prefs(c).edit().putString("missingMetricDisplayMode", mode.key).commit()
+    }
+
     // --- Switchable Launcher App Icon ---
     fun appIconStyle(c: Context): AppIconStyle {
         val pm = c.packageManager
@@ -850,6 +934,9 @@ object KlimaStore {
             .remove("mapThemeMode")
             .remove("mapMarkerTextMode")
             .remove("mapBaseLayer")
+            .remove("mapKlimanetzEnabled")
+            .remove("mapLocationMarkersEnabled")
+            .remove("missingMetricDisplayMode")
             .remove("widgetPinPromptDontAskAgain")
             .commit()
     }
@@ -1036,6 +1123,185 @@ object KlimaStore {
     fun nrwClimateSensors(c: Context): List<Sensor> {
         val raw = prefs(c).getString("nrw_climate_sensors", null) ?: return emptyList()
         return decodeSensors(raw)
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun saveRwthPhysikStation(c: Context, st: RwthPhysikStation) {
+        val obj = JSONObject()
+            .put("obsTxt", st.observedAtText)
+            .put("obsIso", st.observedAtIsoUtc)
+            .put("temp", st.temperature ?: JSONObject.NULL)
+            .put("hum", st.humidity ?: JSONObject.NULL)
+            .put("pLoc", st.pressureLocal ?: JSONObject.NULL)
+            .put("pSea", st.pressureSeaLevel ?: JSONObject.NULL)
+            .put("wind", st.windSpeed ?: JSONObject.NULL)
+            .put("wDir", st.windDirDeg ?: JSONObject.NULL)
+            .put("rain", st.rainCurrentMm ?: JSONObject.NULL)
+            .put("rainInt", st.rainIntensityMmH ?: JSONObject.NULL)
+        prefs(c).edit().putString("rwth_physik_station", obj.toString()).commit()
+    }
+
+    fun rwthPhysikStation(c: Context): RwthPhysikStation? {
+        val raw = prefs(c).getString("rwth_physik_station", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            fun dbl(k: String): Double? = if (o.isNull(k)) null else o.optDouble(k, Double.NaN).takeIf { !it.isNaN() }
+            RwthPhysikStation(
+                observedAtText = o.optString("obsTxt", ""),
+                observedAtIsoUtc = o.optString("obsIso", ""),
+                temperature = dbl("temp"),
+                humidity = dbl("hum"),
+                pressureLocal = dbl("pLoc"),
+                pressureSeaLevel = dbl("pSea"),
+                windSpeed = dbl("wind"),
+                windDirDeg = dbl("wDir"),
+                rainCurrentMm = dbl("rain"),
+                rainIntensityMmH = dbl("rainInt")
+            )
+        }.getOrNull()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun saveDwdOrsbachStation(c: Context, st: DwdOrsbachStation) {
+        val obj = JSONObject()
+            .put("obsIso", st.observedAtIsoUtc)
+            .put("temp", st.temperature ?: JSONObject.NULL)
+            .put("dew", st.dewPoint ?: JSONObject.NULL)
+            .put("hum", st.humidity ?: JSONObject.NULL)
+            .put("pMsl", st.pressureMsl ?: JSONObject.NULL)
+            .put("wind", st.windSpeed ?: JSONObject.NULL)
+            .put("gust", st.windGust ?: JSONObject.NULL)
+            .put("wDir", st.windDirDeg ?: JSONObject.NULL)
+            .put("cloud", st.cloudCoverPct ?: JSONObject.NULL)
+            .put("vis", st.visibilityM ?: JSONObject.NULL)
+            .put("rain60", st.precipitation60Mm ?: JSONObject.NULL)
+            .put("rain10", st.precipitation10Mm ?: JSONObject.NULL)
+            .put("sun60", st.sunshine60Min ?: JSONObject.NULL)
+            .put("solar", st.solarWm2 ?: JSONObject.NULL)
+            .put("cond", st.condition ?: JSONObject.NULL)
+        prefs(c).edit().putString("dwd_orsbach_station", obj.toString()).commit()
+    }
+
+    fun dwdOrsbachStation(c: Context): DwdOrsbachStation? {
+        val raw = prefs(c).getString("dwd_orsbach_station", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            fun dbl(k: String): Double? = if (o.isNull(k)) null else o.optDouble(k, Double.NaN).takeIf { !it.isNaN() }
+            fun intOrNull(k: String): Int? = if (o.has(k) && !o.isNull(k)) o.optInt(k) else null
+            DwdOrsbachStation(
+                observedAtIsoUtc = o.optString("obsIso", ""),
+                temperature = dbl("temp"),
+                dewPoint = dbl("dew"),
+                humidity = dbl("hum"),
+                pressureMsl = dbl("pMsl"),
+                windSpeed = dbl("wind"),
+                windGust = dbl("gust"),
+                windDirDeg = dbl("wDir"),
+                cloudCoverPct = intOrNull("cloud"),
+                visibilityM = intOrNull("vis"),
+                precipitation60Mm = dbl("rain60"),
+                precipitation10Mm = dbl("rain10"),
+                sunshine60Min = intOrNull("sun60"),
+                solarWm2 = dbl("solar"),
+                condition = if (o.isNull("cond")) null else o.optString("cond", "").takeIf { it.isNotBlank() }
+            )
+        }.getOrNull()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun saveEdkaStation(c: Context, st: EdkaStation) {
+        val obj = JSONObject()
+            .put("obsIso", st.observedAtIsoUtc)
+            .put("obsLoc", st.observedAtLocalText)
+            .put("metar", st.metar)
+            .put("temp", st.temperature ?: JSONObject.NULL)
+            .put("dew", st.dewPoint ?: JSONObject.NULL)
+            .put("hum", st.humidityEstimated ?: JSONObject.NULL)
+            .put("qnh", st.qnhHpa ?: JSONObject.NULL)
+            .put("wDir", st.windDirDeg ?: JSONObject.NULL)
+            .put("wind", st.windSpeedMs ?: JSONObject.NULL)
+            .put("wKt", st.windSpeedKt ?: JSONObject.NULL)
+            .put("w2Dir", st.wind2MinDirDeg ?: JSONObject.NULL)
+            .put("w2Kt", st.wind2MinKt ?: JSONObject.NULL)
+            .put("w10Dir", st.wind10MinDirDeg ?: JSONObject.NULL)
+            .put("w10Kt", st.wind10MinKt ?: JSONObject.NULL)
+            .put("gust", st.gustMaxMs ?: JSONObject.NULL)
+            .put("gKt", st.gustMaxKt ?: JSONObject.NULL)
+            .put("cwKt", st.crosswindKt ?: JSONObject.NULL)
+            .put("sr", st.sunriseUtc)
+            .put("ss", st.sunsetUtc)
+        prefs(c).edit().putString("edka_station", obj.toString()).commit()
+    }
+
+    fun edkaStation(c: Context): EdkaStation? {
+        val raw = prefs(c).getString("edka_station", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            fun dbl(k: String): Double? = if (o.isNull(k)) null else o.optDouble(k, Double.NaN).takeIf { !it.isNaN() }
+            EdkaStation(
+                observedAtIsoUtc = o.optString("obsIso", ""),
+                observedAtLocalText = o.optString("obsLoc", ""),
+                metar = o.optString("metar", ""),
+                temperature = dbl("temp"),
+                dewPoint = dbl("dew"),
+                humidityEstimated = dbl("hum"),
+                qnhHpa = dbl("qnh"),
+                windDirDeg = dbl("wDir"),
+                windSpeedMs = dbl("wind"),
+                windSpeedKt = dbl("wKt"),
+                wind2MinDirDeg = dbl("w2Dir"),
+                wind2MinKt = dbl("w2Kt"),
+                wind10MinDirDeg = dbl("w10Dir"),
+                wind10MinKt = dbl("w10Kt"),
+                gustMaxMs = dbl("gust"),
+                gustMaxKt = dbl("gKt"),
+                crosswindKt = dbl("cwKt"),
+                sunriseUtc = o.optString("sr", ""),
+                sunsetUtc = o.optString("ss", "")
+            )
+        }.getOrNull()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun saveRwthKlimageoStation(c: Context, st: RwthKlimageoStation) {
+        val obj = JSONObject()
+            .put("obsTxt", st.observedAtText)
+            .put("obsIso", st.observedAtIsoUtc)
+            .put("temp", st.temperature ?: JSONObject.NULL)
+            .put("hum", st.humidity ?: JSONObject.NULL)
+            .put("soil5", st.soilTemp5Cm ?: JSONObject.NULL)
+            .put("soil50", st.soilTemp50Cm ?: JSONObject.NULL)
+            .put("wind", st.windSpeed ?: JSONObject.NULL)
+            .put("wDir", st.windDirDeg ?: JSONObject.NULL)
+            .put("pLoc", st.pressureLocal ?: JSONObject.NULL)
+            .put("pSea", st.pressureSeaLevel ?: JSONObject.NULL)
+            .put("solar", st.solarRadiation ?: JSONObject.NULL)
+            .put("radBal", st.radiationBalance ?: JSONObject.NULL)
+        prefs(c).edit().putString("rwth_klimageo_${st.stationId.id}", obj.toString()).commit()
+    }
+
+    fun rwthKlimageoStation(c: Context, stationId: RwthKlimageoStationId): RwthKlimageoStation {
+        val raw = prefs(c).getString("rwth_klimageo_${stationId.id}", null)
+            ?: return RwthKlimageoStation(stationId = stationId)
+        return runCatching {
+            val o = JSONObject(raw)
+            fun dbl(k: String): Double? = if (o.isNull(k)) null else o.optDouble(k, Double.NaN).takeIf { !it.isNaN() }
+            RwthKlimageoStation(
+                stationId = stationId,
+                observedAtText = o.optString("obsTxt", ""),
+                observedAtIsoUtc = o.optString("obsIso", ""),
+                temperature = dbl("temp"),
+                humidity = dbl("hum"),
+                soilTemp5Cm = dbl("soil5"),
+                soilTemp50Cm = dbl("soil50"),
+                windSpeed = dbl("wind"),
+                windDirDeg = dbl("wDir"),
+                pressureLocal = dbl("pLoc"),
+                pressureSeaLevel = dbl("pSea"),
+                solarRadiation = dbl("solar"),
+                radiationBalance = dbl("radBal")
+            )
+        }.getOrElse { RwthKlimageoStation(stationId = stationId) }
     }
 
     @SuppressLint("ApplySharedPref")
@@ -1289,7 +1555,23 @@ object KlimaStore {
                         isPinned = true
                     )
                 }
-            (cityPinned + nrwPinned).sortedBy { it.distanceKm }
+            val rwthPinned = rwthPhysikStation(c)
+                ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
+                ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
+                ?: emptyList()
+            val dwdPinned = dwdOrsbachStation(c)
+                ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
+                ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
+                ?: emptyList()
+            val edkaPinned = edkaStation(c)
+                ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
+                ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
+                ?: emptyList()
+            val klimageoPinned = RwthKlimageoStationId.entries
+                .map { rwthKlimageoStation(c, it) }
+                .filter { it.hasAnyReading && pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
+                .map { it.toClimateSensor(target.first, target.second, isPinned = true) }
+            (cityPinned + nrwPinned + rwthPinned + dwdPinned + edkaPinned + klimageoPinned).sortedBy { it.distanceKm }
         } else {
             emptyList()
         }
@@ -1530,6 +1812,12 @@ object KlimaApi {
     }
 
     suspend fun getHistory(stationName: String): List<HistoryEntry> {
+        if (stationName == RwthPhysikApi.COMPARE_KEY) {
+            return RwthPhysikApi.getHistoryEntries(is30Days = false)
+        }
+        if (stationName == DwdOrsbachApi.COMPARE_KEY) {
+            return DwdOrsbachApi.getHistoryEntries(is30Days = false)
+        }
         LanuvApi.parseCompareKey(stationName)?.let { stKey ->
             return LanuvApi.getClimateHistoryEntries(stKey, is30Days = false)
         }
@@ -1538,6 +1826,12 @@ object KlimaApi {
     }
 
     suspend fun getHistory30Days(stationName: String): List<HistoryEntry> {
+        if (stationName == RwthPhysikApi.COMPARE_KEY) {
+            return RwthPhysikApi.getHistoryEntries(is30Days = true)
+        }
+        if (stationName == DwdOrsbachApi.COMPARE_KEY) {
+            return DwdOrsbachApi.getHistoryEntries(is30Days = true)
+        }
         LanuvApi.parseCompareKey(stationName)?.let { stKey ->
             return LanuvApi.getClimateHistoryEntries(stKey, is30Days = true)
         }
@@ -1771,6 +2065,27 @@ class UpdateWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                         }
                         if (nrwLive.isNotEmpty()) {
                             KlimaStore.saveNrwClimateSensors(ctx, nrwLive)
+                        }
+                    }
+                    if (RwthPhysikApi.STATION_NAME in pinned) {
+                        runCatching {
+                            RwthPhysikApi.getCurrentStation(forceRefresh = true)?.let {
+                                KlimaStore.saveRwthPhysikStation(ctx, it)
+                            }
+                        }
+                    }
+                    if (DwdOrsbachApi.STATION_NAME in pinned) {
+                        runCatching {
+                            DwdOrsbachApi.getCurrentStation(forceRefresh = true)?.let {
+                                KlimaStore.saveDwdOrsbachStation(ctx, it)
+                            }
+                        }
+                    }
+                    if (EdkaApi.STATION_NAME in pinned) {
+                        runCatching {
+                            EdkaApi.getCurrentStation(forceRefresh = true)?.let {
+                                KlimaStore.saveEdkaStation(ctx, it)
+                            }
                         }
                     }
                 }
@@ -2087,7 +2402,10 @@ data class LanuvAirQualityStation(
             solarRadiation = solar,
             observedAtHelix = obsClimateIso,
             observedAtWind = obsWindIso,
-            isPinned = isPinned
+            isPinned = isPinned,
+            pm10 = latestReadings[LanuvMetricType.PM10]?.rawValue,
+            no2 = latestReadings[LanuvMetricType.NO2]?.rawValue,
+            rainMm = rain24hSum ?: latestReadings[LanuvMetricType.RAIN]?.rawValue
         )
     }
 }
