@@ -24,8 +24,8 @@ android {
         applicationId = "de.paulrennecke.klimaaachen"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.3.0-beta.1"
+        versionCode = 10
+        versionName = "1.3.0-beta.2"
     }
 
     signingConfigs {
@@ -134,7 +134,4 @@ dependencies {
     
     // Map (osmdroid)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
-
-    // On-device Latin OCR for extracting live measurements from RWTH Klimageo PNG charts (Hörn & Wildenhof)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

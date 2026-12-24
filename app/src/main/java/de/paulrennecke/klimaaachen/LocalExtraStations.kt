@@ -49,13 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.Text
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.osmdroid.util.GeoPoint
@@ -65,9 +60,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.coroutines.resume
-import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -574,12 +568,38 @@ data class RwthKlimageoStation(
 object RwthKlimageoApi {
     const val SOURCE_URL = "https://www.klimageo.rwth-aachen.de/"
     private const val CACHE_TTL_MS = 5L * 60L * 1000L
+    private const val ALPHA_THRESHOLD = 95
 
     private val cachedStations = HashMap<RwthKlimageoStationId, RwthKlimageoStation>()
     private val lastFetchedMs = HashMap<RwthKlimageoStationId, Long>()
 
-    private val textRecognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    // Quantized 8x12 normalized alpha templates (0..F -> 0..1) for Matplotlib DejaVu Sans digits 0..9
+    // used in the RWTH Klimageo 600x400 table PNGs (zero external dependencies, <2ms offline).
+    private val digitTemplates: Array<FloatArray> = arrayOf(
+        "08CDDC706E9229E5B920029BB920029BD500015DE400004DE400004DD600016DB92003AAB92003AA5DB55BD506ACC950",
+        "689A7000999DB0001009B0000009B0000009B0000009B0000009B0000009B0000009B0000009B000577CD8777AAAAAA8",
+        "38898441DBB8AEE62000099C0000077C00000AAA00005DD400009CC10008C220088D20004DD60000DDD888879AAAAAA9",
+        "39AAA84069777BD3000002D7000001D700555BB302BCCE8001677BB2000002B8000001AA100002C8AA889DC348A99620",
+        "00025B700019ADA0006A8AA0008979A004C229A01B5019A07A1119A1CCBBBDEA56666CB644445BB4000019A000001880",
+        "7BBBBBA29B86666199400000996221009DCCB85064446BF4000007B90000038C0000049B100005AA86557EC59BCBB750",
+        "016ABB920BC876856D4110007B222110BB9CBC72CDA337C7DD30019CCA10005D9B10007C8C30018C2E9447E604ABBA60",
+        "9CCCCCC8344447E6000008E1000009D100002D8000036D300007AA10000DD500004ED100005EC10001AA700003B42000",
+        "158998515DA66AD5AA1001AAA91001AA5D9559C419DCCDA14AA77AB4B810019BD600007CC810019B6EB77BE604799740",
+        "16AAA9306D855AC2C80001C7D60001B9C80001DB7E855AEC2BBAAABC014553AB000003E7000006E44B8AAE8028999400"
+    ).map { hex ->
+        FloatArray(96) { i -> hex[i].digitToInt(16) / 15f }
+    }.toTypedArray()
+
+    private data class GlyphBox(
+        val x0: Int,
+        val x1: Int,
+        val y0: Int,
+        val y1: Int,
+        val relY0: Int,
+        val relY1: Int
+    ) {
+        val w: Int get() = x1 - x0 + 1
+        val h: Int get() = y1 - y0 + 1
     }
 
     suspend fun loadChartBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -592,146 +612,241 @@ object RwthKlimageoApi {
             }
             try {
                 if (conn.responseCode !in 200..299) return@runCatching null
-                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                val opts = BitmapFactory.Options().apply {
+                    inScaled = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                conn.inputStream.use { BitmapFactory.decodeStream(it, null, opts) }
             } finally {
                 conn.disconnect()
             }
         }.getOrNull()
     }
 
-    private suspend fun recognizeText(bitmap: Bitmap): Text? = suspendCancellableCoroutine { cont ->
-        // RWTH Klimageo PNGs use transparent black (A=0, R=0, G=0, B=0) as background with black text.
-        // Flatten onto solid white at 2x resolution so ML Kit sees crisp black-on-white text!
-        val w = (bitmap.width * 2).coerceAtLeast(1)
-        val h = (bitmap.height * 2).coerceAtLeast(1)
-        val flattened = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(flattened)
-        canvas.drawColor(android.graphics.Color.WHITE)
-        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, w, h), paint)
-
-        val input = InputImage.fromBitmap(flattened, 0)
-        textRecognizer.process(input)
-            .addOnSuccessListener { result ->
-                flattened.recycle()
-                if (cont.isActive) cont.resume(result)
+    private fun extractRows(pixels: IntArray, width: Int, height: Int): List<IntRange> {
+        val rows = mutableListOf<IntRange>()
+        var inRow = false
+        var y0 = 0
+        for (y in 0 until height) {
+            val rowOff = y * width
+            var hasInk = false
+            for (x in 0 until width) {
+                if (((pixels[rowOff + x] ushr 24) and 0xFF) > ALPHA_THRESHOLD) {
+                    hasInk = true
+                    break
+                }
             }
-            .addOnFailureListener {
-                flattened.recycle()
-                if (cont.isActive) cont.resume(null)
+            if (hasInk && !inRow) {
+                inRow = true
+                y0 = y
+            } else if (!hasInk && inRow) {
+                inRow = false
+                if (y - y0 >= 6) rows.add(y0 until y)
             }
+        }
+        if (inRow && height - y0 >= 6) rows.add(y0 until height)
+        return rows
     }
 
-    private fun extractRowsFromOcr(ocr: Text): List<String> {
-        val allLines = ocr.textBlocks.flatMap { it.lines }.filter { it.boundingBox != null }
-        if (allLines.isEmpty()) return ocr.text.lines()
-        val sortedByY = allLines.sortedBy { it.boundingBox!!.centerY() }
-        val clusters = mutableListOf<MutableList<Text.Line>>()
-        for (line in sortedByY) {
-            val cy = line.boundingBox!!.centerY()
-            val match = clusters.lastOrNull()?.let { group ->
-                val avgY = group.map { it.boundingBox!!.centerY() }.average()
-                if (abs(cy - avgY) <= 18.0) group else null
+    private fun extractGlyphs(
+        pixels: IntArray,
+        width: Int,
+        y0: Int,
+        y1: Int,
+        xMin: Int,
+        xMax: Int
+    ): List<GlyphBox> {
+        val glyphs = mutableListOf<GlyphBox>()
+        val clampedMin = xMin.coerceIn(0, width - 1)
+        val clampedMax = xMax.coerceIn(clampedMin, width - 1)
+        var inGlyph = false
+        var gx0 = 0
+        for (x in clampedMin..clampedMax) {
+            var hasInk = false
+            for (y in y0..y1) {
+                if (((pixels[y * width + x] ushr 24) and 0xFF) > ALPHA_THRESHOLD) {
+                    hasInk = true
+                    break
+                }
             }
-            if (match != null) {
-                match.add(line)
-            } else {
-                clusters.add(mutableListOf(line))
-            }
-        }
-        return clusters.map { group ->
-            group.sortedBy { it.boundingBox!!.left }
-                .joinToString(" ") { it.text.trim() }
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-        }
-    }
-
-    internal fun parseOcrRows(stationId: RwthKlimageoStationId, rows: List<String>): RwthKlimageoStation {
-        fun lastNumber(line: String, minVal: Double, maxVal: Double): Double? {
-            val cleaned = line
-                .replace('−', '-')
-                .replace('–', '-')
-                .replace('—', '-')
-            // Strip parenthetical sensor descriptions like "(2m ü. Grund)" or "(222 m ü. NN)" or "(50 cm)"
-            // and trailing units like "W/m²" / "W/m2" so superscript "2" never gets parsed as the value.
-            val withoutParens = cleaned
-                .replace(Regex("""\([^)]*\)"""), " ")
-                .replace(Regex("""w\s*/\s*m[²2]?""", RegexOption.IGNORE_CASE), " ")
-            val matches = Regex("""-?\d+(?:[.,]\d+)?""").findAll(withoutParens).toList()
-            for (m in matches.asReversed()) {
-                val v = m.value.replace(',', '.').toDoubleOrNull() ?: continue
-                if (v in minVal..maxVal) return v
-            }
-            return null
-        }
-
-        var temp: Double? = null
-        var hum: Double? = null
-        var soil5: Double? = null
-        var soil50: Double? = null
-        var wind: Double? = null
-        var windDir: Double? = null
-        var pressLoc: Double? = null
-        var pressSea: Double? = null
-        var solar: Double? = null
-        var radBal: Double? = null
-        var latestTsText = ""
-        var latestTsIso = ""
-
-        val tsRegex = Regex("""(20\d{2}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?""")
-        val mezTz = TimeZone.getTimeZone("GMT+1")
-
-        rows.forEach { row ->
-            val low = row.lowercase(Locale.GERMANY)
-            tsRegex.find(row)?.let { m ->
-                val rawTs = "${m.groupValues[1]} ${m.groupValues[2]}"
-                runCatching {
-                    val d = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = mezTz }.parse(rawTs)
-                    if (d != null) {
-                        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                            timeZone = TimeZone.getTimeZone("UTC")
-                        }.format(d)
-                        if (iso > latestTsIso) {
-                            latestTsIso = iso
-                            latestTsText = SimpleDateFormat("dd.MM., HH:mm 'Uhr'", Locale.GERMANY).apply {
-                                timeZone = TimeZone.getTimeZone("Europe/Berlin")
-                            }.format(d)
+            if (hasInk && !inGlyph) {
+                inGlyph = true
+                gx0 = x
+            } else if (!hasInk && inGlyph) {
+                inGlyph = false
+                val gx1 = x - 1
+                var gy0 = y1
+                var gy1 = y0
+                for (yy in y0..y1) {
+                    val off = yy * width
+                    for (xx in gx0..gx1) {
+                        if (((pixels[off + xx] ushr 24) and 0xFF) > ALPHA_THRESHOLD) {
+                            if (yy < gy0) gy0 = yy
+                            if (yy > gy1) gy1 = yy
                         }
                     }
                 }
+                glyphs.add(GlyphBox(gx0, gx1, gy0, gy1, gy0 - y0, gy1 - y0))
             }
+        }
+        return glyphs
+    }
+
+    private fun matchDigit(pixels: IntArray, width: Int, g: GlyphBox): Char {
+        val sample = FloatArray(96)
+        val gw = g.w.toFloat()
+        val gh = g.h.toFloat()
+        for (ry in 0 until 12) {
+            val iy = floor(g.y0 + (ry + 0.5f) * gh / 12f).toInt().coerceIn(g.y0, g.y1)
+            val rowOff = iy * width
+            for (rx in 0 until 8) {
+                val ix = floor(g.x0 + (rx + 0.5f) * gw / 8f).toInt().coerceIn(g.x0, g.x1)
+                sample[ry * 8 + rx] = ((pixels[rowOff + ix] ushr 24) and 0xFF) / 255f
+            }
+        }
+        var bestDigit = '0'
+        var bestDist = Float.MAX_VALUE
+        for (d in 0..9) {
+            val tmpl = digitTemplates[d]
+            var dist = 0f
+            for (i in 0 until 96) {
+                val diff = sample[i] - tmpl[i]
+                dist += diff * diff
+            }
+            if (dist < bestDist) {
+                bestDist = dist
+                bestDigit = ('0'.code + d).toChar()
+            }
+        }
+        return bestDigit
+    }
+
+    private fun readNumericValue(
+        pixels: IntArray,
+        width: Int,
+        row: IntRange,
+        minVal: Double,
+        maxVal: Double
+    ): Double? {
+        val glyphs = extractGlyphs(pixels, width, row.first, row.last, 380, minOf(540, width - 1))
+        val sb = StringBuilder()
+        var prevX1 = -1
+        for (g in glyphs) {
+            if (prevX1 >= 0 && (g.x0 - prevX1) >= 5) break
+            // Stop before superscript degree symbol (°) directly following wind direction
+            if (g.h <= 6 && g.relY1 <= 7 && g.relY0 <= 2) break
+            prevX1 = g.x1
             when {
-                low.contains("lufttemperatur") -> temp = lastNumber(row, -40.0, 55.0)
-                low.contains("feuchte") -> hum = lastNumber(row, 0.0, 100.0)
-                low.contains("erdbodentemp") || low.contains("5 cm") -> soil5 = lastNumber(row, -25.0, 45.0)
-                low.contains("50 cm") -> soil50 = lastNumber(row, -25.0, 45.0)
-                low.contains("windgeschw") -> wind = lastNumber(row, 0.0, 75.0)
-                low.contains("windricht") -> windDir = lastNumber(row, 0.0, 360.0)
-                low.contains("ortsh") || (low.contains("luftdruck") && !low.contains("meer")) ->
-                    pressLoc = lastNumber(row, 850.0, 1080.0)
-                low.contains("meeresh") -> pressSea = lastNumber(row, 850.0, 1080.0)
-                low.contains("globalstrahl") -> solar = lastNumber(row, 0.0, 1600.0)
-                low.contains("strahlungsbil") -> radBal = lastNumber(row, -400.0, 1200.0)
+                g.h <= 3 && g.w >= 3 -> sb.append('-')
+                g.w <= 3 && g.h <= 5 -> sb.append('.')
+                g.w <= 3 && g.h >= 6 -> break
+                else -> sb.append(matchDigit(pixels, width, g))
+            }
+        }
+        val parsed = sb.toString().toDoubleOrNull() ?: return null
+        return parsed.takeIf { it in minVal..maxVal }
+    }
+
+    private fun readTimestamp(pixels: IntArray, width: Int, row: IntRange): Pair<String, String>? {
+        val glyphs = extractGlyphs(pixels, width, row.first, row.last, 65, minOf(215, width - 1))
+        val dateSb = StringBuilder()
+        val timeSb = StringBuilder()
+        var inTime = false
+        var prevX1 = -1
+        for (g in glyphs) {
+            if (prevX1 >= 0 && (g.x0 - prevX1) >= 5) {
+                if (!inTime) inTime = true else break
+            }
+            prevX1 = g.x1
+            val ch = when {
+                g.h <= 3 && g.w >= 3 -> '-'
+                g.w <= 3 && g.h >= 6 -> ':'
+                else -> matchDigit(pixels, width, g)
+            }
+            if (!inTime) dateSb.append(ch) else timeSb.append(ch)
+        }
+        val raw = "$dateSb $timeSb".trim()
+        if (!Regex("""20\d{2}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?""").matches(raw)) return null
+        return runCatching {
+            val mezTz = TimeZone.getTimeZone("GMT+1")
+            val pattern = if (raw.length >= 19) "yyyy-MM-dd HH:mm:ss" else "yyyy-MM-dd HH:mm"
+            val d = SimpleDateFormat(pattern, Locale.US).apply { timeZone = mezTz }.parse(raw)
+                ?: return@runCatching null
+            val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(d)
+            val display = SimpleDateFormat("dd.MM., HH:mm 'Uhr'", Locale.GERMANY).apply {
+                timeZone = TimeZone.getTimeZone("Europe/Berlin")
+            }.format(d)
+            iso to display
+        }.getOrNull()
+    }
+
+    internal fun parseBitmap(
+        stationId: RwthKlimageoStationId,
+        bitmap: Bitmap
+    ): RwthKlimageoStation = runCatching {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width < 500 || height < 280) return@runCatching RwthKlimageoStation(stationId = stationId)
+
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val rows = extractRows(pixels, width, height)
+
+        var latestTsIso = ""
+        var latestTsText = ""
+        fun acceptTimestamp(rowIdx: Int) {
+            if (rowIdx !in rows.indices) return
+            val (iso, text) = readTimestamp(pixels, width, rows[rowIdx]) ?: return
+            if (iso > latestTsIso) {
+                latestTsIso = iso
+                latestTsText = text
             }
         }
 
-        return RwthKlimageoStation(
-            stationId = stationId,
-            observedAtText = latestTsText,
-            observedAtIsoUtc = latestTsIso,
-            temperature = temp,
-            humidity = hum,
-            soilTemp5Cm = soil5,
-            soilTemp50Cm = soil50,
-            windSpeed = wind,
-            windDirDeg = windDir,
-            pressureLocal = pressLoc,
-            pressureSeaLevel = pressSea,
-            solarRadiation = solar,
-            radiationBalance = radBal
-        )
-    }
+        fun valueAt(rowIdx: Int, minVal: Double, maxVal: Double): Double? {
+            if (rowIdx !in rows.indices) return null
+            return readNumericValue(pixels, width, rows[rowIdx], minVal, maxVal)
+        }
+
+        when (stationId) {
+            RwthKlimageoStationId.HOERN -> {
+                if (rows.size < 15) return@runCatching RwthKlimageoStation(stationId = stationId)
+                acceptTimestamp(4)
+                acceptTimestamp(9)
+                RwthKlimageoStation(
+                    stationId = stationId,
+                    observedAtText = latestTsText,
+                    observedAtIsoUtc = latestTsIso,
+                    temperature = valueAt(5, -40.0, 55.0),
+                    humidity = valueAt(6, 0.0, 100.0),
+                    soilTemp5Cm = valueAt(7, -25.0, 45.0),
+                    soilTemp50Cm = valueAt(8, -25.0, 45.0),
+                    windSpeed = valueAt(10, 0.0, 75.0),
+                    windDirDeg = valueAt(11, 0.0, 360.0),
+                    pressureLocal = valueAt(12, 850.0, 1080.0),
+                    pressureSeaLevel = valueAt(13, 850.0, 1080.0),
+                    solarRadiation = valueAt(14, 0.0, 1600.0)
+                )
+            }
+            RwthKlimageoStationId.WILDENHOF -> {
+                if (rows.size < 11) return@runCatching RwthKlimageoStation(stationId = stationId)
+                acceptTimestamp(4)
+                RwthKlimageoStation(
+                    stationId = stationId,
+                    observedAtText = latestTsText,
+                    observedAtIsoUtc = latestTsIso,
+                    temperature = valueAt(5, -40.0, 55.0),
+                    humidity = valueAt(6, 0.0, 100.0),
+                    windSpeed = valueAt(7, 0.0, 75.0),
+                    windDirDeg = valueAt(8, 0.0, 360.0),
+                    solarRadiation = valueAt(9, 0.0, 1600.0),
+                    radiationBalance = valueAt(10, -400.0, 1200.0)
+                )
+            }
+        }
+    }.getOrElse { RwthKlimageoStation(stationId = stationId) }
 
     suspend fun getStation(
         stationId: RwthKlimageoStationId,
@@ -746,12 +861,13 @@ object RwthKlimageoApi {
 
         val bmp = loadChartBitmap(stationId.charts.first().url)
             ?: return prev ?: RwthKlimageoStation(stationId = stationId)
-        val ocr = recognizeText(bmp)
-        bmp.recycle()
-        if (ocr == null) return prev ?: RwthKlimageoStation(stationId = stationId)
-
-        val rows = extractRowsFromOcr(ocr)
-        val parsed = parseOcrRows(stationId, rows)
+        val parsed = withContext(Dispatchers.Default) {
+            try {
+                parseBitmap(stationId, bmp)
+            } finally {
+                bmp.recycle()
+            }
+        }
         val result = if (parsed.hasAnyReading) parsed else (prev ?: parsed)
         synchronized(cachedStations) {
             cachedStations[stationId] = result

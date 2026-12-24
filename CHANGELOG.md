@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.3.0-beta.2
+- **Absturz behoben (RWTH Klimageo):** Die Live-Auswertung der Stationen Hörn & Wildenhof nutzt keine ML-Kit-Texterkennung mehr, sondern einen leichtgewichtigen eigenen Ziffernerkenner (offline, ohne externe Abhängigkeit) – die App stürzt dadurch nicht mehr ab und wird kleiner.
+
 ## v1.3.0-beta.1
 - **RWTH Aachen (Physikzentrum & Klimageo mit Live-OCR):** Integration der Wetterstation am Physikzentrum (Campus Melaten inkl. Niederschlag, Luftdruck NN & 24h-/30T-Verlauf) sowie beider Klimageo-Stationen (**Aachen-Hörn** & **Woffelsbach-Wildenhof / Rursee**) mit lokaler Texterkennung (ML Kit OCR) direkt aus den 10-Minuten-Messgrafiken – als Live-Kartenmarker, in der Liste und fürs Widget anpinnbar.
 - **DWD Open Data, Warnungen, Pollen/UV & Regenradar:** Neue DWD-Referenzstation **Aachen-Orsbach (ID 15000)** inkl. Verlauf, Bewölkung & Sichtweite, amtliche **DWD-Wetterwarnungen** für Aachen, **Pollenflug- & UV-Index** in *Mein Aachen* sowie animierbares **Regenradar-Overlay** (RainViewer, 512 px mit weicher Zoom-Skalierung für alle Zoomstufen).
