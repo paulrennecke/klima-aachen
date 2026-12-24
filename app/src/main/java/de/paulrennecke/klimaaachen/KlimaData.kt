@@ -26,6 +26,8 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,6 +36,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -248,6 +251,14 @@ enum class MapBaseLayer(
         attributionText = "© Land NRW · DOP",
         attributionUrl = "https://www.opengeodata.nrw.de/",
         supportsDarkInvert = false
+    ),
+    STADTPLAN_AACHEN(
+        key = "stadtplan_aachen",
+        label = "Amtlicher Stadtplan",
+        shortLabel = "Stadtplan AC",
+        attributionText = "© Stadt Aachen",
+        attributionUrl = "https://offenedaten.aachen.de/dataset/stadtplan-amtlich",
+        supportsDarkInvert = true
     )
 }
 
@@ -277,6 +288,7 @@ data class WidgetInstanceConfig(
     val useFallback: Boolean,
     val stationCount: Int,
     val showAverage: Boolean,
+    val showPinned: Boolean = true,
     val metrics: Set<WidgetMetric>,
     val overflowMode: WidgetOverflowMode,
     val textScalePercent: Int,
@@ -352,12 +364,28 @@ object KlimaStore {
         prefs(c).getInt("nearestStationCount", 3).coerceIn(1, 5)
 
     @SuppressLint("ApplySharedPref")
+    fun setOverviewStationCount(c: Context, count: Int) {
+        prefs(c).edit().putInt("overviewStationCount", count.coerceIn(1, 5)).commit()
+    }
+
+    fun overviewStationCount(c: Context): Int =
+        prefs(c).getInt("overviewStationCount", 1).coerceIn(1, 5)
+
+    @SuppressLint("ApplySharedPref")
     fun setWidgetShowAverage(c: Context, v: Boolean) {
         prefs(c).edit().putBoolean("widgetShowAverage", v).commit()
     }
 
     fun isWidgetShowAverage(c: Context): Boolean =
         prefs(c).getBoolean("widgetShowAverage", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setWidgetShowPinned(c: Context, v: Boolean) {
+        prefs(c).edit().putBoolean("widgetShowPinned", v).commit()
+    }
+
+    fun isWidgetShowPinned(c: Context): Boolean =
+        prefs(c).getBoolean("widgetShowPinned", true)
 
     @SuppressLint("ApplySharedPref")
     fun setWidgetMetrics(c: Context, metrics: Set<WidgetMetric>) {
@@ -562,6 +590,38 @@ object KlimaStore {
         prefs(c).edit().putString("mapBaseLayer", layer.key).commit()
     }
 
+    fun isMapTreeOverlayEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapTreeOverlay", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapTreeOverlayEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapTreeOverlay", enabled).commit()
+    }
+
+    fun isMapDistrictOverlayEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapDistrictOverlay", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapDistrictOverlayEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapDistrictOverlay", enabled).commit()
+    }
+
+    fun isMapAirQualityEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapAirQualityEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapAirQualityEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapAirQualityEnabled", enabled).commit()
+    }
+
+    fun isMapPassiveNo2Enabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapPassiveNo2Enabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapPassiveNo2Enabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapPassiveNo2Enabled", enabled).commit()
+    }
+
     // --- Switchable Launcher App Icon ---
     fun appIconStyle(c: Context): AppIconStyle {
         val pm = c.packageManager
@@ -617,6 +677,7 @@ object KlimaStore {
         val p = prefs(c)
         return p.contains(wKey(appWidgetId, "stationCount")) ||
             p.contains(wKey(appWidgetId, "showAverage")) ||
+            p.contains(wKey(appWidgetId, "showPinned")) ||
             p.contains(wKey(appWidgetId, "metrics")) ||
             p.contains(wKey(appWidgetId, "overflowMode")) ||
             p.contains(wKey(appWidgetId, "textScalePercent")) ||
@@ -676,6 +737,7 @@ object KlimaStore {
                 useFallback = isUseFallback(c),
                 stationCount = nearestStationCount(c),
                 showAverage = isWidgetShowAverage(c),
+                showPinned = isWidgetShowPinned(c),
                 metrics = widgetMetrics(c),
                 overflowMode = widgetOverflowMode(c),
                 textScalePercent = widgetTextScalePercent(c),
@@ -699,6 +761,9 @@ object KlimaStore {
             showAverage = if (p.contains(wKey(appWidgetId, "showAverage"))) {
                 p.getBoolean(wKey(appWidgetId, "showAverage"), isWidgetShowAverage(c))
             } else isWidgetShowAverage(c),
+            showPinned = if (p.contains(wKey(appWidgetId, "showPinned"))) {
+                p.getBoolean(wKey(appWidgetId, "showPinned"), isWidgetShowPinned(c))
+            } else isWidgetShowPinned(c),
             metrics = metrics,
             overflowMode = if (overflowRaw != null) WidgetOverflowMode.fromKey(overflowRaw) else widgetOverflowMode(c),
             textScalePercent = if (p.contains(wKey(appWidgetId, "textScalePercent"))) {
@@ -722,6 +787,7 @@ object KlimaStore {
             .putBoolean(wKey(appWidgetId, "useFallback"), cfg.useFallback)
             .putInt(wKey(appWidgetId, "stationCount"), cfg.stationCount.coerceIn(1, 5))
             .putBoolean(wKey(appWidgetId, "showAverage"), cfg.showAverage)
+            .putBoolean(wKey(appWidgetId, "showPinned"), cfg.showPinned)
             .putStringSet(wKey(appWidgetId, "metrics"), safeMetrics.map { it.key }.toSet())
             .putString(wKey(appWidgetId, "overflowMode"), cfg.overflowMode.key)
             .putInt(wKey(appWidgetId, "textScalePercent"), cfg.textScalePercent.coerceIn(70, 140))
@@ -743,6 +809,7 @@ object KlimaStore {
             .remove(wKey(appWidgetId, "useFallback"))
             .remove(wKey(appWidgetId, "stationCount"))
             .remove(wKey(appWidgetId, "showAverage"))
+            .remove(wKey(appWidgetId, "showPinned"))
             .remove(wKey(appWidgetId, "metrics"))
             .remove(wKey(appWidgetId, "overflowMode"))
             .remove(wKey(appWidgetId, "textScalePercent"))
@@ -760,7 +827,9 @@ object KlimaStore {
             .remove("autoFallbackOutsideAachen")
             .remove("maxStationDistanceKm")
             .remove("nearestStationCount")
+            .remove("overviewStationCount")
             .remove("widgetShowAverage")
+            .remove("widgetShowPinned")
             .remove("widgetMetrics")
             .remove("widgetOverflowMode")
             .remove("widgetTextScalePercent")
@@ -957,6 +1026,140 @@ object KlimaStore {
         return raw?.let { decodeSensors(it) } ?: sensors(c)
     }
 
+    @SuppressLint("ApplySharedPref")
+    fun saveNrwClimateSensors(c: Context, sensors: List<Sensor>) {
+        prefs(c).edit()
+            .putString("nrw_climate_sensors", encodeSensors(sensors))
+            .commit()
+    }
+
+    fun nrwClimateSensors(c: Context): List<Sensor> {
+        val raw = prefs(c).getString("nrw_climate_sensors", null) ?: return emptyList()
+        return decodeSensors(raw)
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun saveAirQualityStations(c: Context, list: List<LanuvAirQualityStation>) {
+        if (list.isEmpty()) return
+        val arr = JSONArray()
+        list.forEach { st ->
+            val readingsObj = JSONObject()
+            st.latestReadings.forEach { (metric, r) ->
+                readingsObj.put(
+                    metric.kmpKey.toString(),
+                    JSONObject()
+                        .put("raw", r.rawValue ?: JSONObject.NULL)
+                        .put("disp", r.displayText)
+                        .put("below", r.isBelowLimit)
+                        .put("obs", r.observedAt)
+                )
+            }
+            val histObj = JSONObject()
+            st.hourlyHistory.forEach { (metric, pts) ->
+                val pArr = JSONArray()
+                pts.forEach { pt ->
+                    pArr.put(
+                        JSONObject()
+                            .put("ts", pt.timestamp)
+                            .put("lbl", pt.hourLabel)
+                            .put("v", pt.value)
+                    )
+                }
+                histObj.put(metric.kmpKey.toString(), pArr)
+            }
+            arr.put(
+                JSONObject()
+                    .put("key", st.key)
+                    .put("code", st.code)
+                    .put("name", st.name)
+                    .put("cls", st.stationClass)
+                    .put("addr", st.address)
+                    .put("alt", st.altitudeM)
+                    .put("lat", st.lat)
+                    .put("lon", st.lon)
+                    .put("passive", st.isPassiveSampler)
+                    .put("lqi", st.lqi ?: JSONObject.NULL)
+                    .put("lqiTxt", st.lqiText ?: JSONObject.NULL)
+                    .put("lqiObs", st.lqiObservedAt ?: JSONObject.NULL)
+                    .put("lqiKmp", st.lqiPrimaryComponentKey ?: JSONObject.NULL)
+                    .put("period", st.latestPassivePeriod ?: JSONObject.NULL)
+                    .put("rain24", st.rain24hSum ?: JSONObject.NULL)
+                    .put("readings", readingsObj)
+                    .put("hist", histObj)
+            )
+        }
+        prefs(c).edit().putString("lanuv_aq_stations", arr.toString()).commit()
+    }
+
+    fun airQualityStations(c: Context): List<LanuvAirQualityStation> {
+        val raw = prefs(c).getString("lanuv_aq_stations", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val readingsMap = LinkedHashMap<LanuvMetricType, LanuvReading>()
+                    o.optJSONObject("readings")?.let { rObj ->
+                        val keys = rObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val metric = k.toIntOrNull()?.let { LanuvMetricType.fromKey(it) } ?: continue
+                            val ro = rObj.optJSONObject(k) ?: continue
+                            val rv = if (ro.isNull("raw")) null else ro.optDouble("raw", Double.NaN).takeIf { !it.isNaN() }
+                            readingsMap[metric] = LanuvReading(
+                                metric = metric,
+                                rawValue = rv,
+                                displayText = ro.optString("disp", ""),
+                                isBelowLimit = ro.optBoolean("below", false),
+                                observedAt = ro.optString("obs", "")
+                            )
+                        }
+                    }
+                    val histMap = LinkedHashMap<LanuvMetricType, List<LanuvHourlyPoint>>()
+                    o.optJSONObject("hist")?.let { hObj ->
+                        val keys = hObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val metric = k.toIntOrNull()?.let { LanuvMetricType.fromKey(it) } ?: continue
+                            val pArr = hObj.optJSONArray(k) ?: continue
+                            val pts = buildList {
+                                for (j in 0 until pArr.length()) {
+                                    val po = pArr.optJSONObject(j) ?: continue
+                                    val v = po.optDouble("v", Double.NaN)
+                                    if (!v.isNaN()) {
+                                        add(LanuvHourlyPoint(po.optString("ts", ""), po.optString("lbl", ""), v))
+                                    }
+                                }
+                            }
+                            if (pts.isNotEmpty()) histMap[metric] = pts
+                        }
+                    }
+                    add(
+                        LanuvAirQualityStation(
+                            key = o.optInt("key"),
+                            code = o.optString("code", ""),
+                            name = o.optString("name", ""),
+                            stationClass = o.optString("cls", ""),
+                            address = o.optString("addr", ""),
+                            altitudeM = o.optInt("alt", 0),
+                            lat = o.optDouble("lat", 0.0),
+                            lon = o.optDouble("lon", 0.0),
+                            isPassiveSampler = o.optBoolean("passive", false),
+                            lqi = if (o.isNull("lqi")) null else o.optInt("lqi"),
+                            lqiText = if (o.isNull("lqiTxt")) null else o.optString("lqiTxt"),
+                            lqiObservedAt = if (o.isNull("lqiObs")) null else o.optString("lqiObs"),
+                            lqiPrimaryComponentKey = if (o.isNull("lqiKmp")) null else o.optInt("lqiKmp"),
+                            latestPassivePeriod = if (o.isNull("period")) null else o.optString("period"),
+                            latestReadings = readingsMap,
+                            rain24hSum = if (o.isNull("rain24")) null else o.optDouble("rain24", Double.NaN).takeIf { !it.isNaN() },
+                            hourlyHistory = histMap
+                        )
+                    )
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
     fun hasAllStations(c: Context): Boolean =
         !prefs(c).getString("all_sensors", null).isNullOrEmpty()
 
@@ -1075,10 +1278,25 @@ object KlimaStore {
 
         val nearestStations = freshCandidates.take(stationCount)
         val nearestNames = nearestStations.mapTo(mutableSetOf()) { it.name }
-        val extraPinned = sortedAll.filter { it.isPinned && !nearestNames.contains(it.name) }
+        val sortedNames = sortedAll.mapTo(mutableSetOf()) { it.name }
+        val extraPinned = if (cfg.showPinned) {
+            val cityPinned = sortedAll.filter { it.isPinned && !nearestNames.contains(it.name) }
+            val nrwPinned = nrwClimateSensors(c)
+                .filter { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
+                .map { s ->
+                    s.copy(
+                        distanceKm = KlimaApi.distanceKm(target.first, target.second, s.lat, s.lon),
+                        isPinned = true
+                    )
+                }
+            (cityPinned + nrwPinned).sortedBy { it.distanceKm }
+        } else {
+            emptyList()
+        }
+        val effectiveShowAverage = showAverage && nearestStations.size > 1
 
         val trends = if (showTrend) temperatureTrends(c, nearestStations + extraPinned) else emptyMap()
-        val avgTrend = if (showTrend) {
+        val avgTrend = if (showTrend && effectiveShowAverage) {
             val avgDirs = nearestStations.mapNotNull { trends[it.name] }
             if (avgDirs.isNotEmpty()) {
                 val sum = avgDirs.sum()
@@ -1096,7 +1314,7 @@ object KlimaStore {
             error = null,
             effectiveManual = effectiveManual,
             isAutoFallback = isAutoFallback,
-            showAverage = showAverage,
+            showAverage = effectiveShowAverage,
             metrics = metrics,
             overflowMode = overflowMode,
             textScale = textScale,
@@ -1312,11 +1530,17 @@ object KlimaApi {
     }
 
     suspend fun getHistory(stationName: String): List<HistoryEntry> {
+        LanuvApi.parseCompareKey(stationName)?.let { stKey ->
+            return LanuvApi.getClimateHistoryEntries(stKey, is30Days = false)
+        }
         val ds = getHistoryDataset(is30Days = false)
         return if (stationName == CITY_AVERAGE_KEY) ds.cityAverage else ds.byStation[stationName].orEmpty()
     }
 
     suspend fun getHistory30Days(stationName: String): List<HistoryEntry> {
+        LanuvApi.parseCompareKey(stationName)?.let { stKey ->
+            return LanuvApi.getClimateHistoryEntries(stKey, is30Days = true)
+        }
         val ds = getHistoryDataset(is30Days = true)
         return if (stationName == CITY_AVERAGE_KEY) ds.cityAverage else ds.byStation[stationName].orEmpty()
     }
@@ -1533,6 +1757,23 @@ class UpdateWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                 KlimaStore.saveError(ctx, "Keine aktiven Klimasensoren gefunden")
             } else {
                 KlimaStore.saveAllStations(ctx, allStations)
+                // Keep pinned live LANUK NRW climate stations fresh in background widget updates
+                val pinned = KlimaStore.pinnedStations(ctx)
+                val cityNames = allStations.mapTo(mutableSetOf()) { it.name }
+                if (pinned.any { it !in cityNames }) {
+                    runCatching {
+                        val aq = LanuvApi.getAachenStations(forceRefresh = true)
+                        if (aq.isNotEmpty()) {
+                            KlimaStore.saveAirQualityStations(ctx, aq)
+                        }
+                        val nrwLive = aq.filter { it.hasClimateData }.map {
+                            it.toClimateSensor(ref.first, ref.second, isPinned = it.name in pinned)
+                        }
+                        if (nrwLive.isNotEmpty()) {
+                            KlimaStore.saveNrwClimateSensors(ctx, nrwLive)
+                        }
+                    }
+                }
                 KlimaAlertNotifier.checkAndNotify(ctx)
             }
         } catch (e: Exception) {
@@ -1582,5 +1823,922 @@ class UpdateWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                     .build(),
             )
         }
+    }
+}
+
+// --- Aachen Stadtbezirke (Open Data Stadt Aachen: stadtbezirksgrenzen) ---
+
+data class AachenDistrict(
+    val name: String,
+    val shortName: String,
+    val centerLat: Double,
+    val centerLon: Double,
+    val points: List<Pair<Double, Double>>
+) {
+    private val minLat: Double = points.minOfOrNull { it.first } ?: 0.0
+    private val maxLat: Double = points.maxOfOrNull { it.first } ?: 0.0
+    private val minLon: Double = points.minOfOrNull { it.second } ?: 0.0
+    private val maxLon: Double = points.maxOfOrNull { it.second } ?: 0.0
+
+    fun contains(lat: Double, lon: Double): Boolean {
+        if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) return false
+        var inside = false
+        val n = points.size
+        var j = n - 1
+        for (i in 0 until n) {
+            val yi = points[i].first
+            val xi = points[i].second
+            val yj = points[j].first
+            val xj = points[j].second
+            val intersects = ((yi > lat) != (yj > lat)) &&
+                (lon < (xj - xi) * (lat - yi) / ((yj - yi).takeIf { it != 0.0 } ?: 1e-12) + xi)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
+    }
+}
+
+object AachenDistricts {
+    @Volatile
+    private var cached: List<AachenDistrict>? = null
+
+    fun load(context: Context): List<AachenDistrict> {
+        cached?.let { return it }
+        return synchronized(this) {
+            cached?.let { return it }
+            val parsed = runCatching {
+                val raw = context.assets.open("aachen_stadtbezirke.json")
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val ptsArr = obj.getJSONArray("points")
+                        val pts = ArrayList<Pair<Double, Double>>(ptsArr.length())
+                        for (j in 0 until ptsArr.length()) {
+                            val pair = ptsArr.getJSONArray(j)
+                            pts.add(pair.getDouble(0) to pair.getDouble(1))
+                        }
+                        add(
+                            AachenDistrict(
+                                name = obj.getString("name"),
+                                shortName = obj.getString("shortName"),
+                                centerLat = obj.getDouble("centerLat"),
+                                centerLon = obj.getDouble("centerLon"),
+                                points = pts
+                            )
+                        )
+                    }
+                }.sortedBy {
+                    when (it.shortName) {
+                        "Mitte" -> 0
+                        "Laurensberg" -> 1
+                        "Brand" -> 2
+                        "Eilendorf" -> 3
+                        "Haaren" -> 4
+                        "Richterich" -> 5
+                        else -> 6
+                    }
+                }
+            }.getOrDefault(emptyList())
+            cached = parsed
+            parsed
+        }
+    }
+
+    fun findDistrict(context: Context, lat: Double, lon: Double): AachenDistrict? =
+        load(context).firstOrNull { it.contains(lat, lon) }
+}
+
+// --- Luftqualität NRW (LANUK NRW · https://luftqualitaet.nrw.de/) ---
+
+enum class LanuvMetricCategory {
+    AIR_QUALITY,
+    METEOROLOGY,
+    LAB
+}
+
+enum class LanuvMetricType(
+    val kmpKey: Int,
+    val shortLabel: String,
+    val fullLabel: String,
+    val unit: String,
+    val minDecimals: Int,
+    val category: LanuvMetricCategory,
+    val useSumForLongRanges: Boolean = false
+) {
+    // Air quality (online / passive)
+    NO2(3, "NO₂", "Stickstoffdioxid", "µg/m³", 0, LanuvMetricCategory.AIR_QUALITY),
+    PM10(200, "PM10", "Feinstaub PM10", "µg/m³", 0, LanuvMetricCategory.AIR_QUALITY),
+    PM25(201, "PM2.5", "Feinstaub PM2.5", "µg/m³", 0, LanuvMetricCategory.AIR_QUALITY),
+    O3(1, "O₃", "Ozon", "µg/m³", 0, LanuvMetricCategory.AIR_QUALITY),
+    NO(4, "NO", "Stickstoffmonoxid", "µg/m³", 0, LanuvMetricCategory.AIR_QUALITY),
+
+    // Meteorology (online)
+    RAIN(116, "Regen", "Niederschlag", "mm", 1, LanuvMetricCategory.METEOROLOGY, useSumForLongRanges = true),
+    TEMP(113, "Temp", "Temperatur", "°C", 1, LanuvMetricCategory.METEOROLOGY),
+    HUMIDITY(110, "Feuchte", "Luftfeuchte", "%", 0, LanuvMetricCategory.METEOROLOGY),
+    PRESSURE(111, "Druck", "Luftdruck", "hPa", 0, LanuvMetricCategory.METEOROLOGY),
+    WIND(114, "Wind", "Windgeschw.", "m/s", 1, LanuvMetricCategory.METEOROLOGY),
+    WIND_DIR(115, "Windr.", "Windrichtung", "°", 0, LanuvMetricCategory.METEOROLOGY),
+    RADIATION(112, "Strahl.", "Strahlungsbilanz", "W/m²", 0, LanuvMetricCategory.METEOROLOGY),
+
+    // Lab / Annual balances (filter & passive sorbent)
+    BENZOL(25, "Benzol", "Benzol", "µg/m³", 2, LanuvMetricCategory.LAB),
+    TOLUOL(29, "Toluol", "Toluol", "µg/m³", 2, LanuvMetricCategory.LAB),
+    EC_SOOT(150, "Ruß EC", "Elementarer Kohlenstoff (Ruß)", "µg/m³", 2, LanuvMetricCategory.LAB),
+    BAP(131, "BaP", "Benzo(a)pyren", "ng/m³", 2, LanuvMetricCategory.LAB),
+    ARSEN(72, "Arsen", "Arsen", "ng/m³", 2, LanuvMetricCategory.LAB),
+    BLEI(74, "Blei", "Blei", "µg/m³", 3, LanuvMetricCategory.LAB),
+    CADMIUM(75, "Cadmium", "Cadmium", "ng/m³", 2, LanuvMetricCategory.LAB),
+    NICKEL(86, "Nickel", "Nickel", "ng/m³", 2, LanuvMetricCategory.LAB);
+
+    companion object {
+        fun fromKey(key: Int): LanuvMetricType? = entries.firstOrNull { it.kmpKey == key }
+
+        val onlineMetrics: List<LanuvMetricType> = entries.filter { it.category != LanuvMetricCategory.LAB }
+        val labMetrics: List<LanuvMetricType> = entries.filter { it.category == LanuvMetricCategory.LAB }
+    }
+}
+
+enum class LanuvTimeRange(val shortLabel: String, val fullLabel: String) {
+    HOURS_24("24h", "Letzte 24 Stunden"),
+    DAYS_30("30 T", "Letzte 30 Tage"),
+    MONTHS_12("12 M", "Letzte 12 Monate"),
+    YEARS("Jahre", "Jahresverlauf (seit 2010)")
+}
+
+data class LanuvReading(
+    val metric: LanuvMetricType,
+    val rawValue: Double?,
+    val displayText: String,
+    val isBelowLimit: Boolean,
+    val observedAt: String
+)
+
+data class LanuvHourlyPoint(
+    val timestamp: String,
+    val hourLabel: String,
+    val value: Double
+)
+
+data class LanuvLabAnnualValue(
+    val metric: LanuvMetricType,
+    val year: String,
+    val displayValue: String
+)
+
+data class LanuvPm10Exceedance(
+    val year: String,
+    val days: Int
+)
+
+data class LanuvAnnualSummary(
+    val labValues: List<LanuvLabAnnualValue>,
+    val pm10Exceedances: List<LanuvPm10Exceedance>
+)
+
+data class LanuvAirQualityStation(
+    val key: Int,
+    val code: String,
+    val name: String,
+    val stationClass: String,
+    val address: String,
+    val altitudeM: Int,
+    val lat: Double,
+    val lon: Double,
+    val isPassiveSampler: Boolean,
+    val lqi: Int?,
+    val lqiText: String?,
+    val lqiObservedAt: String?,
+    val lqiPrimaryComponentKey: Int?,
+    val latestPassivePeriod: String?,
+    val latestReadings: Map<LanuvMetricType, LanuvReading>,
+    val rain24hSum: Double?,
+    val hourlyHistory: Map<LanuvMetricType, List<LanuvHourlyPoint>>
+) {
+    val compareKey: String
+        get() = LanuvApi.compareKey(key)
+
+    val hasClimateData: Boolean
+        get() = !isPassiveSampler && (
+            LanuvMetricType.TEMP in latestReadings ||
+                LanuvMetricType.WIND in latestReadings ||
+                LanuvMetricType.HUMIDITY in latestReadings ||
+                LanuvMetricType.PRESSURE in latestReadings ||
+                LanuvMetricType.RADIATION in latestReadings
+            )
+
+    fun temperatureTrend(): Int? {
+        val pts = hourlyHistory[LanuvMetricType.TEMP] ?: return null
+        if (pts.size < 2) return null
+        val cur = pts.last().value
+        val refIdx = (pts.lastIndex - 2).coerceAtLeast(0)
+        val diff = cur - pts[refIdx].value
+        return when {
+            diff >= 0.4 -> 1
+            diff <= -0.4 -> -1
+            else -> 0
+        }
+    }
+
+    fun toClimateSensor(
+        referenceLat: Double = 50.7753,
+        referenceLon: Double = 6.0839,
+        isPinned: Boolean = false
+    ): Sensor {
+        val temp = latestReadings[LanuvMetricType.TEMP]?.rawValue
+        val tempPts = hourlyHistory[LanuvMetricType.TEMP]?.map { it.value }.orEmpty()
+        val tempMin = tempPts.minOrNull() ?: temp
+        val tempMax = tempPts.maxOrNull() ?: temp
+        val hum = latestReadings[LanuvMetricType.HUMIDITY]?.rawValue
+        val pres = latestReadings[LanuvMetricType.PRESSURE]?.rawValue
+        val wind = latestReadings[LanuvMetricType.WIND]?.rawValue
+        val windMin = hourlyHistory[LanuvMetricType.WIND]?.minOfOrNull { it.value }
+        val windDirDeg = latestReadings[LanuvMetricType.WIND_DIR]?.rawValue
+        val solar = latestReadings[LanuvMetricType.RADIATION]?.rawValue?.coerceAtLeast(0.0)
+        val obsClimateIso = LanuvApi.mezTimestampToIsoUtc(
+            latestReadings[LanuvMetricType.TEMP]?.observedAt
+                ?: latestReadings[LanuvMetricType.HUMIDITY]?.observedAt
+                ?: latestReadings[LanuvMetricType.PRESSURE]?.observedAt
+        )
+        val obsWindIso = LanuvApi.mezTimestampToIsoUtc(
+            latestReadings[LanuvMetricType.WIND]?.observedAt
+                ?: latestReadings[LanuvMetricType.WIND_DIR]?.observedAt
+        )
+        return Sensor(
+            name = name,
+            distanceKm = KlimaApi.distanceKm(referenceLat, referenceLon, lat, lon),
+            lat = lat,
+            lon = lon,
+            temperature = temp,
+            tempMin = tempMin,
+            tempMax = tempMax,
+            humidity = hum,
+            pressure = pres,
+            windSpeed = wind,
+            windSpeedDesc = LanuvApi.beaufortDescriptionDe(wind),
+            windSpeedMin = windMin,
+            gust = null,
+            windDir = LanuvApi.germanCompassLabel(windDirDeg),
+            windDirDeg = windDirDeg,
+            solarRadiation = solar,
+            observedAtHelix = obsClimateIso,
+            observedAtWind = obsWindIso,
+            isPinned = isPinned
+        )
+    }
+}
+
+object LanuvApi {
+    const val SOURCE_NAME = "LANUK NRW (LuftQualität.NRW)"
+    const val SOURCE_SHORT = "LANUK NRW"
+    const val SOURCE_URL = "https://luftqualitaet.nrw.de/"
+    const val COMPARE_KEY_PREFIX = "lanuv:"
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+
+    fun compareKey(stationKey: Int): String = "$COMPARE_KEY_PREFIX$stationKey"
+
+    fun parseCompareKey(key: String): Int? =
+        if (key.startsWith(COMPARE_KEY_PREFIX)) key.removePrefix(COMPARE_KEY_PREFIX).toIntOrNull() else null
+
+    fun mezTimestampToEpochMillis(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT+1")
+            }.parse(raw.trim())?.time
+        }.getOrNull()
+    }
+
+    fun mezTimestampToIsoUtc(raw: String?): String {
+        val ms = mezTimestampToEpochMillis(raw) ?: return ""
+        return SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(ms))
+    }
+
+    fun beaufortDescriptionDe(windSpeedMs: Double?): String {
+        val v = windSpeedMs ?: return ""
+        return when {
+            v < 0.3 -> "Windstille"
+            v < 1.6 -> "Leiser Zug"
+            v < 3.4 -> "Leichte Brise"
+            v < 5.5 -> "Schwache Brise"
+            v < 8.0 -> "Mäßige Brise"
+            v < 10.8 -> "Frische Brise"
+            v < 13.9 -> "Starker Wind"
+            v < 17.2 -> "Steifer Wind"
+            v < 20.8 -> "Stürmischer Wind"
+            else -> "Sturm"
+        }
+    }
+
+    fun germanCompassLabel(deg: Double?): String {
+        if (deg == null) return ""
+        val dirs = arrayOf(
+            "Nord (N)",
+            "Nordnordost (NNO)",
+            "Nordost (NO)",
+            "Ostnordost (ONO)",
+            "Ost (O)",
+            "Ostsüdost (OSO)",
+            "Südost (SO)",
+            "Südsüdost (SSO)",
+            "Süd (S)",
+            "Südsüdwest (SSW)",
+            "Südwest (SW)",
+            "Westsüdwest (WSW)",
+            "West (W)",
+            "Westnordwest (WNW)",
+            "Nordwest (NW)",
+            "Nordnordwest (NNW)"
+        )
+        val norm = ((deg % 360.0) + 360.0) % 360.0
+        val idx = ((norm + 11.25) / 22.5).toInt() % 16
+        return dirs[idx]
+    }
+
+    private data class StationMeta(
+        val key: Int,
+        val code: String,
+        val name: String,
+        val stationClass: String,
+        val address: String,
+        val altitudeM: Int,
+        val lat: Double,
+        val lon: Double,
+        val isPassiveSampler: Boolean
+    )
+
+    // All 4 LUQS stations in Aachen (verified via luftqualitaet.nrw.de/api/station.php?plz=520)
+    private val AACHEN_STATIONS = listOf(
+        StationMeta(
+            key = 1,
+            code = "AABU",
+            name = "Aachen-Burtscheid",
+            stationClass = "Hintergrund",
+            address = "Hein-Görgen-Straße",
+            altitudeM = 200,
+            lat = 50.75473,
+            lon = 6.093838,
+            isPassiveSampler = false
+        ),
+        StationMeta(
+            key = 1939,
+            code = "VACW",
+            name = "Aachen Wilhelmstraße",
+            stationClass = "Verkehr",
+            address = "Wilhelmstraße 22/24",
+            altitudeM = 168,
+            lat = 50.773119,
+            lon = 6.095762,
+            isPassiveSampler = false
+        ),
+        StationMeta(
+            key = 1908,
+            code = "AAST",
+            name = "Aachen Adalbertsteinweg",
+            stationClass = "Verkehr · Passivsammler",
+            address = "Adalbertsteinweg 5",
+            altitudeM = 170,
+            lat = 50.774697,
+            lon = 6.097352,
+            isPassiveSampler = true
+        ),
+        StationMeta(
+            key = 2220,
+            code = "AAHA",
+            name = "Aachen-Haaren",
+            stationClass = "Verkehr · Passivsammler",
+            address = "Alt-Haarener Straße 18",
+            altitudeM = 148,
+            lat = 50.794351,
+            lon = 6.123113,
+            isPassiveSampler = true
+        )
+    )
+
+    @Volatile
+    private var cachedStations: List<LanuvAirQualityStation> = emptyList()
+
+    @Volatile
+    private var lastFetchedMs: Long = 0L
+
+    private val historyCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<LanuvMetricType, List<LanuvHourlyPoint>>>>()
+    private val annualSummaryCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, LanuvAnnualSummary>>()
+
+    private fun httpGet(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12_000
+            readTimeout = 20_000
+            setRequestProperty("User-Agent", "KlimaAachenApp/1.2")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun formatMetricNumber(value: Double, decimals: Int): String =
+        if (decimals > 0) String.format(Locale.GERMANY, "%.${decimals}f", value)
+        else String.format(Locale.GERMANY, "%.0f", value)
+
+    private fun parseNumericValue(obj: JSONObject): Double? {
+        val rawVal = if (!obj.isNull("rohwert")) obj.optDouble("rohwert", Double.NaN).takeIf { !it.isNaN() } else null
+        if (rawVal != null) return rawVal
+        val mw = obj.opt("messwert")
+        return when (mw) {
+            is Number -> mw.toDouble()
+            is String -> mw.trim().removePrefix("<").replace(",", ".").toDoubleOrNull()
+            else -> null
+        }
+    }
+
+    suspend fun getAachenStations(forceRefresh: Boolean = false): List<LanuvAirQualityStation> =
+        withContext(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            if (!forceRefresh && cachedStations.isNotEmpty() && (nowMs - lastFetchedMs) < CACHE_TTL_MS) {
+                return@withContext cachedStations
+            }
+
+            // luftqualitaet.nrw.de timestamps are always MEZ (UTC+1h)
+            val mezTz = TimeZone.getTimeZone("GMT+1")
+            val hourFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:00", Locale.US).apply { timeZone = mezTz }
+            val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = mezTz }
+            val startHour = hourFmt.format(Date(nowMs - 26L * 3600L * 1000L))
+            val endHour = hourFmt.format(Date(nowMs + 2L * 3600L * 1000L))
+            val startMonth = dateFmt.format(Date(nowMs - 400L * 24L * 3600L * 1000L))
+            val endMonth = dateFmt.format(Date(nowMs + 2L * 24L * 3600L * 1000L))
+
+            val onlineKeys = AACHEN_STATIONS.filter { !it.isPassiveSampler }.joinToString(",") { it.key.toString() }
+            val passiveKeys = AACHEN_STATIONS.filter { it.isPassiveSampler }.joinToString(",") { it.key.toString() }
+            val onlineKmpKeys = LanuvMetricType.onlineMetrics.joinToString(",") { it.kmpKey.toString() }
+
+            val (hourlyRaw, lqiRaw, passiveRaw) = coroutineScope {
+                val hDef = async {
+                    runCatching {
+                        httpGet(
+                            "https://luftqualitaet.nrw.de/api/stundenmittelwerte.php" +
+                                "?station=$onlineKeys&komponente=$onlineKmpKeys&beginn=$startHour&ende=$endHour&index=obj"
+                        )
+                    }.getOrNull()
+                }
+                val lDef = async {
+                    runCatching {
+                        httpGet(
+                            "https://luftqualitaet.nrw.de/api/gesamtlqindex.php" +
+                                "?station=$onlineKeys&beginn=$startHour&ende=$endHour&index=obj"
+                        )
+                    }.getOrNull()
+                }
+                val pDef = async {
+                    runCatching {
+                        httpGet(
+                            "https://luftqualitaet.nrw.de/api/monatsmittelwerte.php" +
+                                "?station=$passiveKeys&komponente=${LanuvMetricType.NO2.kmpKey}&beginn=$startMonth&ende=$endMonth&index=obj"
+                        )
+                    }.getOrNull()
+                }
+                Triple(hDef.await(), lDef.await(), pDef.await())
+            }
+
+            if (hourlyRaw == null && lqiRaw == null && passiveRaw == null) {
+                return@withContext cachedStations
+            }
+
+            val latestByStation = HashMap<Int, MutableMap<LanuvMetricType, LanuvReading>>()
+            val historyByStation = HashMap<Int, MutableMap<LanuvMetricType, MutableList<LanuvHourlyPoint>>>()
+
+            if (hourlyRaw != null) {
+                runCatching {
+                    val arr = JSONArray(hourlyRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val stKey = obj.optInt("mstkey", -1)
+                        val metric = LanuvMetricType.fromKey(obj.optInt("kmpkey", -1)) ?: continue
+                        val mwEnde = obj.optString("mw_ende", "")
+                        if (mwEnde.isBlank()) continue
+
+                        val rawVal = if (!obj.isNull("rohwert")) obj.optDouble("rohwert", Double.NaN).takeIf { !it.isNaN() } else null
+                        val messwertAny = obj.opt("messwert")
+                        val messwertStr = when (messwertAny) {
+                            null, JSONObject.NULL -> null
+                            is Number -> formatMetricNumber(messwertAny.toDouble(), metric.minDecimals)
+                            else -> messwertAny.toString().trim().takeIf { it.isNotEmpty() }
+                        }
+                        val isBelowLimit = messwertStr?.startsWith("<") == true
+                        val display = messwertStr ?: rawVal?.let { formatMetricNumber(it, metric.minDecimals) } ?: continue
+
+                        val stLatest = latestByStation.getOrPut(stKey) { LinkedHashMap() }
+                        val existing = stLatest[metric]
+                        if (existing == null || mwEnde >= existing.observedAt) {
+                            stLatest[metric] = LanuvReading(
+                                metric = metric,
+                                rawValue = rawVal,
+                                displayText = display,
+                                isBelowLimit = isBelowLimit,
+                                observedAt = mwEnde
+                            )
+                        }
+
+                        val numericForChart = parseNumericValue(obj)
+                        if (numericForChart != null && (metric == LanuvMetricType.TEMP || metric == LanuvMetricType.RADIATION || numericForChart >= 0.0)) {
+                            val hourLabel = if (mwEnde.length >= 16) mwEnde.substring(11, 16) else mwEnde
+                            historyByStation
+                                .getOrPut(stKey) { LinkedHashMap() }
+                                .getOrPut(metric) { ArrayList() }
+                                .add(LanuvHourlyPoint(mwEnde, hourLabel, numericForChart))
+                        }
+                    }
+                }
+            }
+
+            // Parse passive sampler monthly NO2 (AAST & AAHA)
+            val passivePeriodByStation = HashMap<Int, String>()
+            if (passiveRaw != null) {
+                runCatching {
+                    val arr = JSONArray(passiveRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val stKey = obj.optInt("mstkey", -1)
+                        val mwEnde = obj.optString("mw_ende", "")
+                        val mwBeginn = obj.optString("mw_beginn", "")
+                        val numeric = parseNumericValue(obj) ?: continue
+                        if (mwEnde.isBlank()) continue
+
+                        val display = formatMetricNumber(numeric, 1)
+                        val stLatest = latestByStation.getOrPut(stKey) { LinkedHashMap() }
+                        val existing = stLatest[LanuvMetricType.NO2]
+                        if (existing == null || mwEnde >= existing.observedAt) {
+                            stLatest[LanuvMetricType.NO2] = LanuvReading(
+                                metric = LanuvMetricType.NO2,
+                                rawValue = numeric,
+                                displayText = display,
+                                isBelowLimit = false,
+                                observedAt = mwEnde
+                            )
+                            val monthLabel = if (mwEnde.length >= 7) "${mwEnde.substring(5, 7)}/${mwEnde.substring(0, 4)}" else mwEnde
+                            val periodLabel = if (mwBeginn.length >= 10 && mwEnde.length >= 10) {
+                                "${mwBeginn.substring(8, 10)}.${mwBeginn.substring(5, 7)}. – ${mwEnde.substring(8, 10)}.${mwEnde.substring(5, 7)}.${mwEnde.substring(0, 4)}"
+                            } else monthLabel
+                            passivePeriodByStation[stKey] = periodLabel
+                        }
+
+                        val label = if (mwEnde.length >= 7) "${mwEnde.substring(5, 7)}/${mwEnde.substring(2, 4)}" else mwEnde
+                        historyByStation
+                            .getOrPut(stKey) { LinkedHashMap() }
+                            .getOrPut(LanuvMetricType.NO2) { ArrayList() }
+                            .add(LanuvHourlyPoint(mwEnde, label, numeric))
+                    }
+                }
+            }
+
+            data class LqiSnap(val lqi: Int, val text: String, val observedAt: String, val primaryKmp: Int?)
+            val latestLqi = HashMap<Int, LqiSnap>()
+            if (lqiRaw != null) {
+                runCatching {
+                    val arr = JSONArray(lqiRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val stKey = obj.optInt("mstkey", -1)
+                        val lqiVal = obj.optInt("lqi", -1)
+                        if (stKey <= 0 || lqiVal !in 1..5) continue
+                        val text = obj.optString("lqi_text", "").ifBlank {
+                            when (lqiVal) {
+                                1 -> "sehr gut"
+                                2 -> "gut"
+                                3 -> "mäßig"
+                                4 -> "schlecht"
+                                else -> "sehr schlecht"
+                            }
+                        }
+                        val obs = obj.optString("mw_bezugszeit", obj.optString("mw_ende", ""))
+                        val kmpArr = obj.optJSONArray("lqi_kmpkey")
+                        val primaryKmp = if (kmpArr != null && kmpArr.length() > 0) kmpArr.optInt(0, -1).takeIf { it > 0 } else null
+                        val existing = latestLqi[stKey]
+                        if (existing == null || obs >= existing.observedAt) {
+                            latestLqi[stKey] = LqiSnap(lqiVal, text, obs, primaryKmp)
+                        }
+                    }
+                }
+            }
+
+            val result = AACHEN_STATIONS.map { meta ->
+                val lqi = latestLqi[meta.key]
+                val histMap = historyByStation[meta.key]?.mapValues { (_, list) ->
+                    list.sortedBy { it.timestamp }.takeLast(if (meta.isPassiveSampler) 14 else 24)
+                } ?: emptyMap()
+                val rainPts = histMap[LanuvMetricType.RAIN]
+                val rain24h = rainPts?.takeIf { it.isNotEmpty() }?.sumOf { it.value }
+                LanuvAirQualityStation(
+                    key = meta.key,
+                    code = meta.code,
+                    name = meta.name,
+                    stationClass = meta.stationClass,
+                    address = meta.address,
+                    altitudeM = meta.altitudeM,
+                    lat = meta.lat,
+                    lon = meta.lon,
+                    isPassiveSampler = meta.isPassiveSampler,
+                    lqi = lqi?.lqi,
+                    lqiText = lqi?.text,
+                    lqiObservedAt = lqi?.observedAt,
+                    lqiPrimaryComponentKey = lqi?.primaryKmp,
+                    latestPassivePeriod = passivePeriodByStation[meta.key],
+                    latestReadings = latestByStation[meta.key] ?: emptyMap(),
+                    rain24hSum = rain24h,
+                    hourlyHistory = histMap
+                )
+            }
+            if (result.any { it.latestReadings.isNotEmpty() || it.lqi != null }) {
+                cachedStations = result
+                if (hourlyRaw != null && lqiRaw != null) {
+                    lastFetchedMs = nowMs
+                }
+            }
+            result
+        }
+
+    /**
+     * Fetches historical time series for a LANUK NRW station across 24h / 30d / 12m / Years (since 2010).
+     * Results are cached in memory for 10 minutes per (station, range).
+     */
+    suspend fun getHistory(
+        station: LanuvAirQualityStation,
+        range: LanuvTimeRange
+    ): Map<LanuvMetricType, List<LanuvHourlyPoint>> = withContext(Dispatchers.IO) {
+        if (range == LanuvTimeRange.HOURS_24 && !station.isPassiveSampler) {
+            return@withContext station.hourlyHistory
+        }
+        val cacheKey = "${station.key}_${range.name}"
+        val nowMs = System.currentTimeMillis()
+        historyCache[cacheKey]?.let { (ts, data) ->
+            if (nowMs - ts < 10L * 60L * 1000L && data.isNotEmpty()) return@withContext data
+        }
+
+        val mezTz = TimeZone.getTimeZone("GMT+1")
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = mezTz }
+        val yearFmt = SimpleDateFormat("yyyy", Locale.US).apply { timeZone = mezTz }
+        val curYear = yearFmt.format(Date(nowMs))
+
+        val meanMetrics = if (station.isPassiveSampler) {
+            listOf(LanuvMetricType.NO2)
+        } else {
+            listOf(
+                LanuvMetricType.NO2,
+                LanuvMetricType.PM10,
+                LanuvMetricType.PM25,
+                LanuvMetricType.O3,
+                LanuvMetricType.TEMP,
+                LanuvMetricType.HUMIDITY,
+                LanuvMetricType.PRESSURE,
+                LanuvMetricType.WIND,
+                LanuvMetricType.RADIATION
+            )
+        }
+        val meanKmpParam = meanMetrics.joinToString(",") { it.kmpKey.toString() }
+
+        val urls = buildList {
+            when (range) {
+                LanuvTimeRange.HOURS_24 -> Unit
+                LanuvTimeRange.DAYS_30 -> {
+                    val start = dateFmt.format(Date(nowMs - 32L * 24L * 3600L * 1000L))
+                    val end = dateFmt.format(Date(nowMs + 24L * 3600L * 1000L))
+                    add("https://luftqualitaet.nrw.de/api/tagesmittelwerte.php?station=${station.key}&komponente=$meanKmpParam&beginn=$start&ende=$end&index=obj")
+                    if (!station.isPassiveSampler) {
+                        add("https://luftqualitaet.nrw.de/api/tagessummenwerte.php?station=${station.key}&komponente=${LanuvMetricType.RAIN.kmpKey}&beginn=$start&ende=$end&index=obj")
+                    }
+                }
+                LanuvTimeRange.MONTHS_12 -> {
+                    val start = dateFmt.format(Date(nowMs - 400L * 24L * 3600L * 1000L))
+                    val end = dateFmt.format(Date(nowMs + 32L * 24L * 3600L * 1000L))
+                    add("https://luftqualitaet.nrw.de/api/monatsmittelwerte.php?station=${station.key}&komponente=$meanKmpParam&beginn=$start&ende=$end&index=obj")
+                    if (!station.isPassiveSampler) {
+                        add("https://luftqualitaet.nrw.de/api/monatssummenwerte.php?station=${station.key}&komponente=${LanuvMetricType.RAIN.kmpKey}&beginn=$start&ende=$end&index=obj")
+                    }
+                }
+                LanuvTimeRange.YEARS -> {
+                    add("https://luftqualitaet.nrw.de/api/jahresmittelwerte.php?station=${station.key}&komponente=$meanKmpParam&beginn=2010&ende=$curYear&index=obj")
+                    if (!station.isPassiveSampler) {
+                        add("https://luftqualitaet.nrw.de/api/jahressummenwerte.php?station=${station.key}&komponente=${LanuvMetricType.RAIN.kmpKey}&beginn=2010&ende=$curYear&index=obj")
+                    }
+                }
+            }
+        }
+
+        // Deduplicate by (metric, bucketKey), preferring metkey=1 (online) or freigabe=1
+        data class BucketEntry(val sortKey: String, val label: String, val value: Double, val priority: Int)
+        val buckets = HashMap<LanuvMetricType, MutableMap<String, BucketEntry>>()
+
+        urls.forEach { url ->
+            val body = runCatching { httpGet(url) }.getOrNull() ?: return@forEach
+            runCatching {
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val metric = LanuvMetricType.fromKey(obj.optInt("kmpkey", -1)) ?: continue
+                    val value = parseNumericValue(obj) ?: continue
+                    val metKey = obj.optInt("metkey", 99)
+                    val freigabe = obj.optInt("freigabe", 0)
+                    val prio = (if (metKey == 1) 10 else if (metKey == 2) 5 else 2) + freigabe
+
+                    val mwBeginn = obj.optString("mw_beginn", "")
+                    val mwEnde = obj.optString("mw_ende", "")
+                    val bezug = obj.optString("mw_bezugszeit", "")
+
+                    val (bucketKey, label) = when (range) {
+                        LanuvTimeRange.DAYS_30 -> {
+                            val d = if (mwBeginn.length >= 10) mwBeginn.substring(0, 10) else mwEnde.take(10)
+                            val lbl = if (d.length >= 10) "${d.substring(8, 10)}.${d.substring(5, 7)}." else d
+                            d to lbl
+                        }
+                        LanuvTimeRange.MONTHS_12 -> {
+                            val ym = when {
+                                bezug.length >= 7 -> bezug.substring(0, 7)
+                                mwEnde.length >= 7 -> mwEnde.substring(0, 7)
+                                else -> mwBeginn.take(7)
+                            }
+                            val lbl = if (ym.length >= 7) "${ym.substring(5, 7)}/${ym.substring(2, 4)}" else ym
+                            ym to lbl
+                        }
+                        LanuvTimeRange.YEARS -> {
+                            val y = when {
+                                bezug.length >= 4 -> bezug.substring(0, 4)
+                                mwBeginn.length >= 4 -> mwBeginn.substring(0, 4)
+                                else -> mwEnde.take(4)
+                            }
+                            y to y
+                        }
+                        LanuvTimeRange.HOURS_24 -> mwEnde to mwEnde
+                    }
+                    if (bucketKey.isBlank()) continue
+                    val mMap = buckets.getOrPut(metric) { LinkedHashMap() }
+                    val prev = mMap[bucketKey]
+                    if (prev == null || prio >= prev.priority) {
+                        mMap[bucketKey] = BucketEntry(bucketKey, label, value, prio)
+                    }
+                }
+            }
+        }
+
+        val maxPts = when (range) {
+            LanuvTimeRange.DAYS_30 -> 31
+            LanuvTimeRange.MONTHS_12 -> 12
+            LanuvTimeRange.YEARS -> 25
+            LanuvTimeRange.HOURS_24 -> 24
+        }
+        val result = buckets.mapValues { (_, mMap) ->
+            mMap.values.sortedBy { it.sortKey }.takeLast(maxPts).map {
+                LanuvHourlyPoint(it.sortKey, it.label, it.value)
+            }
+        }.filterValues { it.size >= 2 }
+
+        if (result.isNotEmpty()) {
+            historyCache[cacheKey] = nowMs to result
+        }
+        result
+    }
+
+    /**
+     * Converts a LANUK NRW online station's 24h hourly or 30-day daily meteorological series
+     * into standard [HistoryEntry] rows aligned with Aachen's climate station comparison charts.
+     */
+    suspend fun getClimateHistoryEntries(
+        stationKey: Int,
+        is30Days: Boolean
+    ): List<HistoryEntry> = withContext(Dispatchers.IO) {
+        val stations = getAachenStations()
+        val station = stations.firstOrNull { it.key == stationKey } ?: return@withContext emptyList()
+        if (station.isPassiveSampler) return@withContext emptyList()
+
+        val seriesMap = if (is30Days) {
+            getHistory(station, LanuvTimeRange.DAYS_30)
+        } else {
+            station.hourlyHistory
+        }
+
+        val tempByKey = seriesMap[LanuvMetricType.TEMP].orEmpty().associate { it.timestamp to it.value }
+        val humByKey = seriesMap[LanuvMetricType.HUMIDITY].orEmpty().associate { it.timestamp to it.value }
+        val presByKey = seriesMap[LanuvMetricType.PRESSURE].orEmpty().associate { it.timestamp to it.value }
+        val windByKey = seriesMap[LanuvMetricType.WIND].orEmpty().associate { it.timestamp to it.value }
+        val radByKey = seriesMap[LanuvMetricType.RADIATION].orEmpty().associate { it.timestamp to it.value.coerceAtLeast(0.0) }
+
+        val allKeys = LinkedHashSet<String>().apply {
+            addAll(tempByKey.keys)
+            addAll(humByKey.keys)
+            addAll(presByKey.keys)
+            addAll(windByKey.keys)
+            addAll(radByKey.keys)
+        }
+        if (allKeys.isEmpty()) return@withContext emptyList()
+
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+
+        allKeys.mapNotNull { tsKey ->
+            val timeMs = if (is30Days) {
+                runCatching { dayFmt.parse(tsKey.take(10))?.time }.getOrNull()
+            } else {
+                mezTimestampToEpochMillis(tsKey)?.let { rawMs ->
+                    ((rawMs + 1800_000L) / 3600_000L) * 3600_000L
+                }
+            } ?: return@mapNotNull null
+
+            HistoryEntry(
+                time = timeMs,
+                temperature = tempByKey[tsKey],
+                humidity = humByKey[tsKey],
+                pressure = presByKey[tsKey],
+                windSpeed = windByKey[tsKey],
+                solarRadiation = radByKey[tsKey]
+            )
+        }.sortedBy { it.time }
+    }
+
+    /**
+     * Fetches latest annual lab measurements (Benzol, Toluol, Ruß EC, BaP, heavy metals)
+     * and PM10 exceedance days per year for online stations (AABU, VACW).
+     */
+    suspend fun getAnnualLabSummary(stationKey: Int): LanuvAnnualSummary = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        annualSummaryCache[stationKey]?.let { (ts, summary) ->
+            if (nowMs - ts < 30L * 60L * 1000L) return@withContext summary
+        }
+
+        val curYear = SimpleDateFormat("yyyy", Locale.US).format(Date(nowMs)).toIntOrNull() ?: 2026
+        val startYear = curYear - 3
+        val labKmpKeys = LanuvMetricType.labMetrics.joinToString(",") { it.kmpKey.toString() }
+
+        val labRaw = runCatching {
+            httpGet(
+                "https://luftqualitaet.nrw.de/api/jahresmittelwerte.php" +
+                    "?station=$stationKey&komponente=$labKmpKeys&beginn=$startYear&ende=$curYear&index=obj"
+            )
+        }.getOrNull()
+
+        val pm10Raw = runCatching {
+            httpGet(
+                "https://luftqualitaet.nrw.de/api/pm10uetage.php" +
+                    "?station=$stationKey&beginn=$startYear&ende=$curYear&index=obj"
+            )
+        }.getOrNull()
+
+        val latestLabByMetric = LinkedHashMap<LanuvMetricType, LanuvLabAnnualValue>()
+        if (labRaw != null) {
+            runCatching {
+                val arr = JSONArray(labRaw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val metric = LanuvMetricType.fromKey(obj.optInt("kmpkey", -1)) ?: continue
+                    val year = obj.optString("mw_bezugszeit", obj.optString("mw_beginn", "")).take(4)
+                    if (year.length != 4) continue
+                    val value = parseNumericValue(obj) ?: continue
+                    val existing = latestLabByMetric[metric]
+                    if (existing == null || year >= existing.year) {
+                        latestLabByMetric[metric] = LanuvLabAnnualValue(
+                            metric = metric,
+                            year = year,
+                            displayValue = "${formatMetricNumber(value, metric.minDecimals)} ${metric.unit}"
+                        )
+                    }
+                }
+            }
+        }
+
+        val pm10ByYear = LinkedHashMap<String, Int>()
+        if (pm10Raw != null) {
+            runCatching {
+                val arr = JSONArray(pm10Raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val year = obj.optString("mw_bezugszeit", obj.optString("mw_beginn", "")).take(4)
+                    if (year.length != 4) continue
+                    val days = obj.optInt("anzahl", -1)
+                    if (days >= 0) {
+                        val prev = pm10ByYear[year]
+                        if (prev == null || days > prev) pm10ByYear[year] = days
+                    }
+                }
+            }
+        }
+
+        val summary = LanuvAnnualSummary(
+            labValues = LanuvMetricType.labMetrics.mapNotNull { latestLabByMetric[it] },
+            pm10Exceedances = pm10ByYear.entries
+                .sortedByDescending { it.key }
+                .take(3)
+                .map { LanuvPm10Exceedance(it.key, it.value) }
+        )
+        annualSummaryCache[stationKey] = nowMs to summary
+        summary
     }
 }

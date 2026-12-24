@@ -39,6 +39,7 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
+import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
@@ -63,6 +64,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.atan2
@@ -171,7 +173,16 @@ class SensorWidget : GlanceAppWidget() {
             isDark = isDark
         )
 
-        val contentWidthDp = (widgetSize.width.value - 20f).coerceAtLeast(180f)
+        val isCompactHeight = widgetSize.height.value < 95f
+        val isCompactWidth = widgetSize.width.value < 200f
+        val isUltraNarrow = widgetSize.width.value < 145f
+        val outerPadDp = if (isCompactHeight || isCompactWidth) 6f else 10f
+        val cornerDp = if (isCompactHeight) 18 else 24
+        val footerHeightDp = if (isCompactHeight) 22f else 30f
+        val footerPillHeightDp = if (isCompactHeight) 20 else 28
+        val footerGapDp = if (isCompactHeight) 3f else 6f
+        val contentWidthDp = (widgetSize.width.value - outerPadDp * 2f).coerceAtLeast(88f)
+        val availBodyHeightDp = (widgetSize.height.value - outerPadDp * 2f - footerHeightDp - footerGapDp).coerceAtLeast(36f)
         val activeMetrics = displayState.metrics
         val isScrollMode = displayState.overflowMode == WidgetOverflowMode.SCROLL
         val textScale = displayState.textScale
@@ -181,8 +192,8 @@ class SensorWidget : GlanceAppWidget() {
         Column(
             modifier = GlanceModifier.fillMaxSize()
                 .background(widgetBgComposeColor)
-                .cornerRadius(24.dp)
-                .padding(10.dp),
+                .cornerRadius(cornerDp.dp)
+                .padding(outerPadDp.dp),
         ) {
             if (displayState.error != null) {
                 Box(
@@ -204,20 +215,27 @@ class SensorWidget : GlanceAppWidget() {
                         style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp),
                     )
                 }
-            } else if (displayState.showAverage) {
+            } else if (displayState.showAverage && displayState.nearestStations.size > 1) {
                 // Combine nearest (connected to average hub) + extra pinned (same box size, no hub line)
                 val allSlots = displayState.nearestStations.map { WidgetStationSlot(it, includedInAverage = true) } +
                     displayState.extraPinned.map { WidgetStationSlot(it, includedInAverage = false) }
                 val graphicSlots = allSlots.take(8)
 
                 val layout = computeAverageGraphicLayout(
-                    widgetSize = widgetSize,
+                    availWdp = contentWidthDp,
+                    availHdp = availBodyHeightDp,
                     totalCount = graphicSlots.size
                 )
 
-                // In SCROLL mode, check if all stations + hub fit cleanly at readable font size inside the radial graphic.
-                // If not (or if > 8 stations), switch to a smooth scrollable list with Average Banner + full-height uniform cards.
-                val needsScrollableAverageLayout = if (isScrollMode) {
+                // On very compact widgets (e.g. 2x1 / narrow 2x2), radial hub+cards can't fit cleanly without
+                // clipping -> automatically fall back to the clean Banner + Cards layout.
+                val radialTooCompact = contentWidthDp < 185f || availBodyHeightDp < 84f
+
+                // In SCROLL mode (or when radial layout physically can't fit), switch to a smooth scrollable list
+                // with Average Banner + full-height uniform cards.
+                val needsScrollableAverageLayout = if (radialTooCompact) {
+                    true
+                } else if (isScrollMode) {
                     val sampleRect = layout.cardRectsDp.firstOrNull()
                     val cardsFit = sampleRect != null && graphicSlots.all { slot ->
                         measureRequiredCardHeightDp(
@@ -231,7 +249,8 @@ class SensorWidget : GlanceAppWidget() {
                         avgStations = displayState.nearestStations,
                         hubRDp = layout.hubRDp,
                         metrics = activeMetrics,
-                        textScale = textScale
+                        textScale = textScale,
+                        averageTrend = displayState.averageTrend
                     )
                     allSlots.size > 8 || !cardsFit || !hubFits
                 } else {
@@ -239,11 +258,11 @@ class SensorWidget : GlanceAppWidget() {
                 }
 
                 if (needsScrollableAverageLayout) {
-                    val gapDp = 6f
+                    val gapDp = if (isCompactHeight) 4f else 6f
                     val useTwoColumns = allSlots.size >= 2 && contentWidthDp >= 220f
                     val rows = if (useTwoColumns) allSlots.chunked(2) else allSlots.map { listOf(it) }
                     val cardWidthDp = if (useTwoColumns) {
-                        ((contentWidthDp - gapDp) / 2f).coerceAtLeast(96f)
+                        ((contentWidthDp - gapDp) / 2f).coerceAtLeast(84f)
                     } else {
                         contentWidthDp
                     }
@@ -284,9 +303,10 @@ class SensorWidget : GlanceAppWidget() {
                             )
                         }
 
-                        items(rows) { rowSlots ->
+                        itemsIndexed(rows) { rowIndex, rowSlots ->
+                            val rowPadBottom = if (rowIndex < rows.lastIndex) gapDp.dp else 0.dp
                             Row(
-                                modifier = GlanceModifier.fillMaxWidth().padding(bottom = gapDp.dp),
+                                modifier = GlanceModifier.fillMaxWidth().padding(bottom = rowPadBottom),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 rowSlots.forEachIndexed { idx, slot ->
@@ -394,119 +414,156 @@ class SensorWidget : GlanceAppWidget() {
             } else {
                 // No average hub: show nearest + extra pinned stations in uniform cards (shrink OR scroll without "...")
                 val allCards = displayState.nearestStations + displayState.extraPinned
-                val useTwoColumns = allCards.size >= 4 && contentWidthDp >= 220f
-                val rows = if (useTwoColumns) allCards.chunked(2) else allCards.map { listOf(it) }
-                val gapDp = 6f
-                val availHdp = (widgetSize.height.value - 54f).coerceAtLeast(90f)
-                val cardWidthDp = if (useTwoColumns) {
-                    ((contentWidthDp - gapDp) / 2f).coerceAtLeast(88f)
+                if (allCards.size == 1) {
+                    val single = allCards.first()
+                    val cardBmp = renderSingleStationCardBitmap(
+                        context = context,
+                        station = single,
+                        widthDp = contentWidthDp,
+                        heightDp = availBodyHeightDp,
+                        palette = palette,
+                        metrics = activeMetrics,
+                        textScale = textScale,
+                        trend = displayState.stationTrends[single.name]
+                    )
+                    Box(
+                        modifier = GlanceModifier.defaultWeight().fillMaxWidth()
+                    ) {
+                        Image(
+                            provider = ImageProvider(cardBmp),
+                            contentDescription = single.name,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = GlanceModifier
+                                .fillMaxSize()
+                                .clickable(openStationAction(single.name))
+                        )
+                    }
                 } else {
-                    contentWidthDp
-                }
-                val naturalRowH = ((availHdp - (rows.size - 1).coerceAtLeast(0) * gapDp) / rows.size.coerceAtLeast(1))
-                    .coerceIn(34f, 200f)
-                val rowHeightDp = if (isScrollMode) {
-                    val requiredH = allCards.maxOf { measureRequiredCardHeightDp(it, cardWidthDp, activeMetrics, textScale) }
-                    max(naturalRowH, requiredH)
-                } else {
-                    naturalRowH
-                }
+                    val useTwoColumns = allCards.size >= 4 && contentWidthDp >= 220f
+                    val rows = if (useTwoColumns) allCards.chunked(2) else allCards.map { listOf(it) }
+                    val gapDp = if (isCompactHeight) 4f else 6f
+                    val cardWidthDp = if (useTwoColumns) {
+                        ((contentWidthDp - gapDp) / 2f).coerceAtLeast(84f)
+                    } else {
+                        contentWidthDp
+                    }
+                    val naturalRowH = ((availBodyHeightDp - (rows.size - 1).coerceAtLeast(0) * gapDp) / rows.size.coerceAtLeast(1))
+                        .coerceIn(30f, 200f)
+                    val rowHeightDp = if (isScrollMode) {
+                        val requiredH = allCards.maxOf { measureRequiredCardHeightDp(it, cardWidthDp, activeMetrics, textScale) }
+                        max(naturalRowH, requiredH)
+                    } else {
+                        naturalRowH
+                    }
 
-                LazyColumn(
-                    modifier = GlanceModifier.defaultWeight().fillMaxWidth()
-                ) {
-                    items(rows) { rowStations ->
-                        Row(
-                            modifier = GlanceModifier.fillMaxWidth().padding(bottom = gapDp.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            rowStations.forEachIndexed { idx, station ->
-                                if (idx > 0) Spacer(GlanceModifier.width(gapDp.dp))
-                                val cardBmp = renderSingleStationCardBitmap(
-                                    context = context,
-                                    station = station,
-                                    widthDp = cardWidthDp,
-                                    heightDp = rowHeightDp,
-                                    palette = palette,
-                                    metrics = activeMetrics,
-                                    textScale = textScale,
-                                    trend = displayState.stationTrends[station.name]
-                                )
-                                Image(
-                                    provider = ImageProvider(cardBmp),
-                                    contentDescription = station.name,
-                                    contentScale = ContentScale.FillBounds,
-                                    modifier = GlanceModifier
-                                        .defaultWeight()
-                                        .height(rowHeightDp.dp)
-                                        .clickable(openStationAction(station.name))
-                                )
-                            }
-                            // Keep identical box width even if the last row has only 1 station
-                            if (useTwoColumns && rowStations.size == 1) {
-                                Spacer(GlanceModifier.width(gapDp.dp))
-                                Spacer(GlanceModifier.defaultWeight())
+                    LazyColumn(
+                        modifier = GlanceModifier.defaultWeight().fillMaxWidth()
+                    ) {
+                        itemsIndexed(rows) { rowIndex, rowStations ->
+                            val rowPadBottom = if (rowIndex < rows.lastIndex) gapDp.dp else 0.dp
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth().padding(bottom = rowPadBottom),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                rowStations.forEachIndexed { idx, station ->
+                                    if (idx > 0) Spacer(GlanceModifier.width(gapDp.dp))
+                                    val cardBmp = renderSingleStationCardBitmap(
+                                        context = context,
+                                        station = station,
+                                        widthDp = cardWidthDp,
+                                        heightDp = rowHeightDp,
+                                        palette = palette,
+                                        metrics = activeMetrics,
+                                        textScale = textScale,
+                                        trend = displayState.stationTrends[station.name]
+                                    )
+                                    Image(
+                                        provider = ImageProvider(cardBmp),
+                                        contentDescription = station.name,
+                                        contentScale = ContentScale.FillBounds,
+                                        modifier = GlanceModifier
+                                            .defaultWeight()
+                                            .height(rowHeightDp.dp)
+                                            .clickable(openStationAction(station.name))
+                                    )
+                                }
+                                // Keep identical box width even if the last row has only 1 station
+                                if (useTwoColumns && rowStations.size == 1) {
+                                    Spacer(GlanceModifier.width(gapDp.dp))
+                                    Spacer(GlanceModifier.defaultWeight())
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Material 3 Expressive Footer: separate Spacer so top spacing is NOT subtracted from Row height in Glance RemoteViews
-            Spacer(GlanceModifier.height(6.dp))
+            // Material 3 Expressive Footer: adapts cleanly down to 2x1 / 2x2 compact widgets
+            Spacer(GlanceModifier.height(footerGapDp.dp))
+            val footerCornerDp = footerPillHeightDp / 2
+            val footerIconSize = if (isCompactHeight) 11.dp else 13.dp
+            val refreshIconSize = if (isCompactHeight) 12.dp else 15.dp
+            val footerFontSp = if (isCompactHeight) 9.5.sp else 11.sp
+            val timeFontSp = if (isCompactHeight) 9.sp else 10.5.sp
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .height(30.dp),
+                    .height(footerHeightDp.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val locText = when {
-                    displayState.effectiveManual && displayState.isAutoFallback -> "Auto-Pin"
-                    displayState.effectiveManual -> "Manuell"
+                    displayState.effectiveManual && displayState.isAutoFallback -> if (isCompactWidth) "Pin" else "Auto-Pin"
+                    displayState.effectiveManual -> if (isCompactWidth) "Pin" else "Manuell"
                     else -> "GPS"
                 }
                 val locIconRes = if (displayState.effectiveManual) R.drawable.ic_manual_pin else R.drawable.ic_gps
 
                 Row(
                     modifier = GlanceModifier
-                        .height(28.dp)
+                        .height(footerPillHeightDp.dp)
                         .background(GlanceTheme.colors.secondaryContainer)
-                        .cornerRadius(14.dp)
+                        .cornerRadius(footerCornerDp.dp)
                         .clickable(actionRunCallback<ToggleLocationCallback>())
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = if (isCompactWidth) 7.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(
                         provider = ImageProvider(locIconRes),
-                        contentDescription = null,
+                        contentDescription = locText,
                         colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer),
-                        modifier = GlanceModifier.size(13.dp)
+                        modifier = GlanceModifier.size(footerIconSize)
                     )
-                    Spacer(GlanceModifier.width(4.dp))
-                    Text(
-                        locText,
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSecondaryContainer,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                    )
+                    if (!isUltraNarrow) {
+                        Spacer(GlanceModifier.width(3.dp))
+                        Text(
+                            locText,
+                            style = TextStyle(
+                                color = GlanceTheme.colors.onSecondaryContainer,
+                                fontSize = footerFontSp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                        )
+                    }
                 }
 
                 Spacer(GlanceModifier.defaultWeight())
 
+                val showTimeLabel = updated > 0 && !isUltraNarrow
                 Row(
                     modifier = GlanceModifier
-                        .height(28.dp)
+                        .height(footerPillHeightDp.dp)
                         .background(GlanceTheme.colors.surfaceVariant)
-                        .cornerRadius(14.dp)
-                        .padding(start = 6.dp, end = if (updated > 0) 9.dp else 6.dp),
+                        .cornerRadius(footerCornerDp.dp)
+                        .padding(
+                            start = if (isCompactHeight) 4.dp else 6.dp,
+                            end = if (showTimeLabel) (if (isCompactWidth) 7.dp else 9.dp) else (if (isCompactHeight) 4.dp else 6.dp)
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = GlanceModifier
-                            .size(22.dp)
-                            .cornerRadius(11.dp)
+                            .size(if (isCompactHeight) 18.dp else 22.dp)
+                            .cornerRadius(if (isCompactHeight) 9.dp else 11.dp)
                             .clickable(actionRunCallback<RefreshCallback>()),
                         contentAlignment = Alignment.Center
                     ) {
@@ -514,22 +571,23 @@ class SensorWidget : GlanceAppWidget() {
                             provider = ImageProvider(R.drawable.ic_refresh),
                             contentDescription = "Aktualisieren",
                             colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                            modifier = GlanceModifier.size(15.dp)
+                            modifier = GlanceModifier.size(refreshIconSize)
                         )
                     }
 
-                    if (updated > 0) {
+                    if (showTimeLabel) {
                         Spacer(GlanceModifier.width(2.dp))
                         Box(
                             modifier = GlanceModifier
                                 .clickable(openApp),
                             contentAlignment = Alignment.CenterStart
                         ) {
+                            val formattedTime = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(updated))
                             Text(
-                                "Stand " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(updated)),
+                                if (widgetSize.width.value < 220f) formattedTime else "Stand $formattedTime",
                                 style = TextStyle(
                                     color = GlanceTheme.colors.onSurfaceVariant,
-                                    fontSize = 10.5.sp,
+                                    fontSize = timeFontSp,
                                     textAlign = TextAlign.Start
                                 )
                             )
@@ -537,13 +595,13 @@ class SensorWidget : GlanceAppWidget() {
                     }
                 }
 
-                Spacer(GlanceModifier.width(6.dp))
+                Spacer(GlanceModifier.width(if (isCompactWidth) 4.dp else 6.dp))
 
                 Box(
                     modifier = GlanceModifier
-                        .size(28.dp)
+                        .size(footerPillHeightDp.dp)
                         .background(GlanceTheme.colors.surfaceVariant)
-                        .cornerRadius(14.dp)
+                        .cornerRadius(footerCornerDp.dp)
                         .clickable(openSettings),
                     contentAlignment = Alignment.Center
                 ) {
@@ -551,7 +609,7 @@ class SensorWidget : GlanceAppWidget() {
                         provider = ImageProvider(R.drawable.ic_settings),
                         contentDescription = "Einstellungen öffnen",
                         colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant),
-                        modifier = GlanceModifier.size(15.dp)
+                        modifier = GlanceModifier.size(refreshIconSize)
                     )
                 }
             }
@@ -746,7 +804,8 @@ private fun doesHubFitAtReadableSize(
     avgStations: List<Sensor>,
     hubRDp: Float,
     metrics: Set<WidgetMetric>,
-    textScale: Float = 1.0f
+    textScale: Float = 1.0f,
+    averageTrend: Int? = null
 ): Boolean {
     if (hubRDp < 28f) return false
     val orderedMetrics = WidgetMetric.entries.filter { it in metrics }
@@ -758,6 +817,11 @@ private fun doesHubFitAtReadableSize(
         avgStations.mapNotNull { extractMetricValue(it, metric) }.takeIf { it.isNotEmpty() }?.average()
 
     val primaryStr = formatMetricValue(primaryMetric, avgFor(primaryMetric), compact = true) ?: "–"
+    val titleStr = if (primaryMetric == WidgetMetric.TEMPERATURE && averageTrend != null) {
+        "Ø Mittel ${trendArrow(averageTrend)}"
+    } else {
+        "Ø Mittel"
+    }
     val subTokens = secondaryMetrics
         .filter { it != WidgetMetric.DISTANCE || secondaryMetrics.size == 1 }
         .mapNotNull { m -> formatMetricValue(m, avgFor(m), compact = true) }
@@ -778,6 +842,7 @@ private fun doesHubFitAtReadableSize(
     return layoutHubLinesInsideCircle(
         hubR = hubRDp,
         innerInset = 5.5f,
+        titleStr = titleStr,
         primaryStr = primaryStr,
         subTokens = subTokens,
         labelPaint = labelPaint,
@@ -799,6 +864,7 @@ private data class HubCircleLayout(
 private fun layoutHubLinesInsideCircle(
     hubR: Float,
     innerInset: Float,
+    titleStr: String,
     primaryStr: String,
     subTokens: List<String>,
     labelPaint: TextPaint,
@@ -834,11 +900,11 @@ private fun layoutHubLinesInsideCircle(
         val labelTop = topStart
         val labelCenterY = labelTop + labelH / 2f
         if (labelTop < -innerR * 0.92f) continue
-        if (labelPaint.measureText("Ø Mittel") > chordAt(labelCenterY)) continue
+        if (labelPaint.measureText(titleStr) > min(chordAt(labelTop), chordAt(labelTop + labelH))) continue
 
         val primaryTop = labelTop + labelH + gap
         val primaryCenterY = primaryTop + primaryH / 2f
-        if (primaryPaint.measureText(primaryStr) > chordAt(primaryCenterY)) continue
+        if (primaryPaint.measureText(primaryStr) > min(chordAt(primaryTop), chordAt(primaryTop + primaryH))) continue
 
         if (subTokens.isEmpty()) {
             if (primaryTop + primaryH <= innerR * 0.92f) {
@@ -946,30 +1012,29 @@ private fun drawStationCard(
     )
     canvas.drawRoundRect(barRect, barWidthPx / 2f, barWidthPx / 2f, accentBarPaint)
 
-    val padVertDp = (hDp * 0.075f).coerceIn(3f, 10f)
+    val padVertDp = (hDp * 0.075f).coerceIn(2.5f, 10f)
     val contentLeft = barRect.right + dp((wDp * 0.032f).coerceIn(4f, 8.5f))
-    val contentRight = rect.right - dp((wDp * 0.035f).coerceIn(6f, 11f))
+    val contentRight = rect.right - dp((wDp * 0.035f).coerceIn(5.5f, 11f))
     val contentWidth = (contentRight - contentLeft).coerceAtLeast(dp(20f))
 
     // Uniform station name font size derived strictly from card dimensions + user text scale
     // so ALL cards match identically and remain subordinate to the central average hub.
-    val rawNameDp = min(hDp * 0.14f + 2.0f, wDp * 0.095f).coerceIn(7.5f, 15.0f) * textScale
-    val fixedNameDp = (maxNameDp?.let { min(rawNameDp, it) } ?: rawNameDp).coerceIn(6.2f, 20.0f)
-    val fixedPinDp = (fixedNameDp * 0.88f).coerceAtLeast(5.8f)
+    val rawNameDp = min(hDp * 0.14f + 2.0f, wDp * 0.095f).coerceIn(7.2f, 15.0f) * textScale
+    val fixedNameDp = (maxNameDp?.let { min(rawNameDp, it) } ?: rawNameDp).coerceIn(6.0f, 19.0f)
 
     // Base metric font sizes scale cleanly with card size & user text scale, and stay strictly
     // smaller than the central average hub when maxPrimaryDp is provided.
-    val rawPrimaryDp = min(hDp * 0.20f + 2.2f, wDp * 0.145f).coerceIn(9.5f, 19.5f) * textScale
-    val basePrimaryDp = (maxPrimaryDp?.let { min(rawPrimaryDp, it) } ?: rawPrimaryDp).coerceIn(6.5f, 26.0f)
+    val rawPrimaryDp = min(hDp * 0.20f + 2.2f, wDp * 0.145f).coerceIn(9.0f, 19.5f) * textScale
+    val basePrimaryDp = (maxPrimaryDp?.let { min(rawPrimaryDp, it) } ?: rawPrimaryDp).coerceIn(6.2f, 25.0f)
 
-    val rawDetailDp = min(hDp * 0.125f + 1.5f, wDp * 0.09f).coerceIn(7.6f, 13.5f) * textScale
-    val baseDetailDp = min(rawDetailDp, basePrimaryDp * 0.76f).coerceIn(5.8f, 18.0f)
+    val rawDetailDp = min(hDp * 0.125f + 1.5f, wDp * 0.09f).coerceIn(7.2f, 13.5f) * textScale
+    val baseDetailDp = min(rawDetailDp, basePrimaryDp * 0.76f).coerceIn(5.5f, 17.5f)
 
     val orderedMetrics = WidgetMetric.entries.filter { it in metrics }
         .ifEmpty { listOf(WidgetMetric.TEMPERATURE) }
     val primaryMetric = orderedMetrics.first()
     val secondaryMetrics = orderedMetrics.drop(1)
-    val compactTokens = wDp < 130f
+    val compactTokens = wDp < 135f
 
     val basePrimaryStr = formatMetricValue(primaryMetric, extractMetricValue(station, primaryMetric), compact = compactTokens) ?: "–"
     val trendSuffix = if (primaryMetric == WidgetMetric.TEMPERATURE && trend != null && !isStale) {
@@ -989,7 +1054,7 @@ private fun drawStationCard(
     val pinPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.textSecondary
         textAlign = Paint.Align.RIGHT
-        textSize = dp(fixedPinDp)
+        textSize = dp((fixedNameDp * 0.88f).coerceAtLeast(5.4f))
     }
     val primaryValPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = when {
@@ -1007,38 +1072,32 @@ private fun drawStationCard(
         if (isStale) append("⏱")
         if (station.isPinned) append("📌")
     }
-    val nameSizePx = namePaint.textSize
-    val pinSizePx = pinPaint.textSize
-    val pinReservedW = if (badgeText.isNotEmpty()) pinPaint.measureText(badgeText) + dp(2.5f) else 0f
-    val nameMaxW = (contentWidth - pinReservedW).coerceAtLeast(dp(12f))
-    val displayStationName = TextUtils.ellipsize(
-        station.name,
-        namePaint,
-        nameMaxW,
-        TextUtils.TruncateAt.END
-    ).toString()
-
-    val nameLineH = namePaint.descent() - namePaint.ascent()
     val availContentH = (rect.height() - dp(padVertDp) * 2f).coerceAtLeast(dp(12f))
 
-    // Shrink-to-fit solver for metrics ONLY: keeps station name uniform across all cards and
-    // guarantees ALL metric values fit both horizontally and vertically with ZERO "..."
+    // Shrink-to-fit solver: keeps station name uniform on normal cards, and gently scales
+    // name + metrics together on very tight/high-textScale cards so nothing ever clips vertically or horizontally.
     var chosenPlan: FittedCardPlan? = null
     var scale = 1.0f
     var cardAttempt = 0
-    while (cardAttempt++ < 22) {
+    while (cardAttempt++ < 26) {
+        val nameScale = if (scale < 0.72f) (scale / 0.72f).coerceAtLeast(0.58f) else 1.0f
+        val curNameSizePx = dp((fixedNameDp * nameScale).coerceAtLeast(5.4f))
+        val curPinSizePx = dp((fixedNameDp * nameScale * 0.88f).coerceAtLeast(5.0f))
         val primarySizePx = dp((basePrimaryDp * scale).coerceAtLeast(4.8f))
         val detailSizePx = dp((baseDetailDp * scale).coerceAtLeast(4.3f))
+        namePaint.textSize = curNameSizePx
+        pinPaint.textSize = curPinSizePx
         primaryValPaint.textSize = primarySizePx
         detailPaint.textSize = detailSizePx
 
-        val titleGapPx = dp((hDp * 0.045f).coerceIn(1.5f, 7.0f) * scale.coerceAtLeast(0.5f))
-        val availValuesH = (availContentH - nameLineH - titleGapPx).coerceAtLeast(dp(6f))
+        val curNameLineH = namePaint.descent() - namePaint.ascent()
+        val titleGapPx = dp((hDp * 0.045f).coerceIn(1.2f, 6.5f) * scale.coerceAtLeast(0.45f))
+        val availValuesH = (availContentH - curNameLineH - titleGapPx).coerceAtLeast(dp(5f))
 
         val primaryW = primaryValPaint.measureText(primaryStr)
         val primaryLineH = primaryValPaint.descent() - primaryValPaint.ascent()
         val detailLineH = detailPaint.descent() - detailPaint.ascent()
-        val lineGapPx = dp((hDp * 0.032f).coerceIn(1.5f, 6.0f) * scale.coerceAtLeast(0.5f))
+        val lineGapPx = dp((hDp * 0.032f).coerceIn(1.2f, 5.5f) * scale.coerceAtLeast(0.45f))
 
         val widthsFit = primaryW <= contentWidth &&
             secondaryTokens.all { detailPaint.measureText(it) <= contentWidth }
@@ -1052,8 +1111,8 @@ private fun drawStationCard(
 
             if (totalBelowH <= availValuesH + 0.5f) {
                 chosenPlan = FittedCardPlan(
-                    nameSizePx = nameSizePx,
-                    pinSizePx = pinSizePx,
+                    nameSizePx = curNameSizePx,
+                    pinSizePx = curPinSizePx,
                     primarySizePx = primarySizePx,
                     detailSizePx = detailSizePx,
                     titleGapPx = titleGapPx,
@@ -1088,8 +1147,8 @@ private fun drawStationCard(
 
             if (totalInlineH <= availValuesH + 0.5f) {
                 chosenPlan = FittedCardPlan(
-                    nameSizePx = nameSizePx,
-                    pinSizePx = pinSizePx,
+                    nameSizePx = curNameSizePx,
+                    pinSizePx = curPinSizePx,
                     primarySizePx = primarySizePx,
                     detailSizePx = detailSizePx,
                     titleGapPx = titleGapPx,
@@ -1101,22 +1160,31 @@ private fun drawStationCard(
             }
         }
 
-        scale *= 0.91f
+        scale *= 0.90f
     }
 
-    // Fallback at smallest metric scale if widget is extremely tiny (still uniform name & ZERO "..." on values)
+    // Fallback at smallest readable scale if widget is ultra-tiny: drop excess bottom lines cleanly
+    // instead of drawing half-clipped text outside the card.
     val plan = chosenPlan ?: run {
-        val minScale = 0.28f
-        val primarySizePx = dp((basePrimaryDp * minScale).coerceAtLeast(4.6f))
-        val detailSizePx = dp((baseDetailDp * minScale).coerceAtLeast(4.1f))
+        val minNameSizePx = dp((fixedNameDp * 0.58f).coerceAtLeast(5.4f))
+        val minPinSizePx = dp((fixedNameDp * 0.52f).coerceAtLeast(5.0f))
+        val primarySizePx = dp((basePrimaryDp * 0.34f).coerceAtLeast(4.8f))
+        val detailSizePx = dp((baseDetailDp * 0.34f).coerceAtLeast(4.3f))
+        namePaint.textSize = minNameSizePx
+        pinPaint.textSize = minPinSizePx
         primaryValPaint.textSize = primarySizePx
         detailPaint.textSize = detailSizePx
+        val curNameLineH = namePaint.descent() - namePaint.ascent()
+        val titleGapPx = dp(1.2f)
+        val lineGapPx = dp(1.0f)
+        val primaryLineH = primaryValPaint.descent() - primaryValPaint.ascent()
+        val detailLineH = detailPaint.descent() - detailPaint.ascent()
         val inlineAvailW = (contentWidth - primaryValPaint.measureText(primaryStr) - dp(3f)).coerceAtLeast(0f)
         val inlineToks = mutableListOf<String>()
         val remToks = mutableListOf<String>()
         var curInline = ""
         for (tok in secondaryTokens) {
-            if (remToks.isEmpty()) {
+            if (remToks.isEmpty() && inlineAvailW > dp(6f)) {
                 val cand = if (curInline.isEmpty()) "· $tok" else "$curInline · $tok"
                 if (detailPaint.measureText(cand) <= inlineAvailW) {
                     curInline = cand
@@ -1126,30 +1194,45 @@ private fun drawStationCard(
             }
             remToks.add(tok)
         }
+        val availExtraH = (availContentH - curNameLineH - titleGapPx - primaryLineH).coerceAtLeast(0f)
+        val maxExtraLines = (availExtraH / (detailLineH + lineGapPx).coerceAtLeast(1f)).toInt().coerceAtLeast(0)
+        val fittedExtra = wrapTokensToLines(remToks, detailPaint, contentWidth).take(maxExtraLines)
         FittedCardPlan(
-            nameSizePx = nameSizePx,
-            pinSizePx = pinSizePx,
+            nameSizePx = minNameSizePx,
+            pinSizePx = minPinSizePx,
             primarySizePx = primarySizePx,
             detailSizePx = detailSizePx,
-            titleGapPx = dp(1.2f),
+            titleGapPx = titleGapPx,
             inlineTokens = inlineToks,
-            extraLines = wrapTokensToLines(remToks, detailPaint, contentWidth),
-            lineGapPx = dp(1f)
+            extraLines = fittedExtra,
+            lineGapPx = lineGapPx
         )
     }
 
-    // Render using the fitted plan, vertically centering the cohesive (Title + Values) group
-    // so tall/huge cards have balanced proportions with no empty void between title and values.
+    // Render using the fitted plan inside a strict card clip so nothing can ever bleed past borders
     namePaint.textSize = plan.nameSizePx
     pinPaint.textSize = plan.pinSizePx
     primaryValPaint.textSize = plan.primarySizePx
     detailPaint.textSize = plan.detailSizePx
 
+    val pinReservedW = if (badgeText.isNotEmpty()) pinPaint.measureText(badgeText) + dp(2.5f) else 0f
+    val nameMaxW = (contentWidth - pinReservedW).coerceAtLeast(dp(12f))
+    val displayStationName = TextUtils.ellipsize(
+        station.name,
+        namePaint,
+        nameMaxW,
+        TextUtils.TruncateAt.END
+    ).toString()
+
+    val finalNameLineH = namePaint.descent() - namePaint.ascent()
     val primaryLineH = primaryValPaint.descent() - primaryValPaint.ascent()
     val detailLineH = detailPaint.descent() - detailPaint.ascent()
     val totalValuesH = primaryLineH + plan.extraLines.size * (detailLineH + plan.lineGapPx)
-    val totalStackH = nameLineH + plan.titleGapPx + totalValuesH
+    val totalStackH = finalNameLineH + plan.titleGapPx + totalValuesH
     val stackTopY = rect.top + dp(padVertDp) + ((availContentH - totalStackH) / 2f).coerceAtLeast(0f)
+
+    canvas.save()
+    canvas.clipRect(rect)
 
     val titleBaseline = stackTopY - namePaint.ascent()
     if (badgeText.isNotEmpty()) {
@@ -1157,7 +1240,7 @@ private fun drawStationCard(
     }
     canvas.drawText(displayStationName, contentLeft, titleBaseline, namePaint)
 
-    val startY = stackTopY + nameLineH + plan.titleGapPx
+    val startY = stackTopY + finalNameLineH + plan.titleGapPx
     val primaryBaseline = startY - primaryValPaint.ascent()
     canvas.drawText(primaryStr, contentLeft, primaryBaseline, primaryValPaint)
     if (plan.inlineTokens.isNotEmpty()) {
@@ -1176,6 +1259,8 @@ private fun drawStationCard(
         canvas.drawText(lineText, contentLeft, lineBaseline, detailPaint)
         cursorTop += detailLineH + plan.lineGapPx
     }
+
+    canvas.restore()
 }
 
 private fun renderSingleStationCardBitmap(
@@ -1227,14 +1312,15 @@ private fun measureRequiredAverageBannerHeightDp(
 
     val subTokens = secondaryMetrics
         .filter { it != WidgetMetric.DISTANCE || secondaryMetrics.size == 1 }
-        .mapNotNull { m -> formatMetricValue(m, avgFor(m), compact = false) }
+        .mapNotNull { m -> formatMetricValue(m, avgFor(m), compact = widthDp < 190f) }
 
-    val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10.0f * textScale }
-    val textAreaW = (widthDp - 66f).coerceAtLeast(90f)
+    val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9.8f * textScale }
+    val badgeReserved = if (widthDp < 180f) 46f else 66f
+    val textAreaW = (widthDp - badgeReserved).coerceAtLeast(56f)
     val lines = wrapTokensToLines(subTokens, detailPaint, textAreaW)
-    val detailLineH = detailPaint.descent() - detailPaint.ascent() + 3f * textScale
-    val contentH = (14f + 22f) * textScale + lines.size * detailLineH
-    return (contentH + 18f).coerceAtLeast(58f)
+    val detailLineH = detailPaint.descent() - detailPaint.ascent() + 2.8f * textScale
+    val contentH = (13.5f + 20f) * textScale + lines.size * detailLineH
+    return (contentH + 16f).coerceAtLeast(52f)
 }
 
 private fun renderAverageBannerBitmap(
@@ -1251,8 +1337,8 @@ private fun renderAverageBannerBitmap(
     val baseDensity = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
     val pixelLimitScale = sqrt(maxPixels / (widthDp * heightDp).coerceAtLeast(1f))
     val scale = min(baseDensity, pixelLimitScale).coerceAtLeast(1f)
-    val wPx = (widthDp * scale).toInt().coerceAtLeast(120)
-    val hPx = (heightDp * scale).toInt().coerceAtLeast(48)
+    val wPx = (widthDp * scale).toInt().coerceAtLeast(96)
+    val hPx = (heightDp * scale).toInt().coerceAtLeast(46)
     val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val dp: (Float) -> Float = { v -> v * scale }
@@ -1275,9 +1361,10 @@ private fun renderAverageBannerBitmap(
     canvas.drawRoundRect(rect, bannerR, bannerR, bgPaint)
     canvas.drawRoundRect(rect, bannerR, bannerR, borderPaint)
 
+    val isNarrowBanner = widthDp < 185f
     // Left circular average badge
-    val badgeR = dp(18f).coerceAtMost((rect.height() - dp(12f)) / 2f)
-    val badgeCx = rect.left + dp(12f) + badgeR
+    val badgeR = dp(if (isNarrowBanner) 13f else 18f).coerceAtMost((rect.height() - dp(12f)) / 2f)
+    val badgeCx = rect.left + dp(if (isNarrowBanner) 9f else 12f) + badgeR
     val badgeCy = rect.centerY()
 
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1292,22 +1379,22 @@ private fun renderAverageBannerBitmap(
     val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentColor
         style = Paint.Style.STROKE
-        strokeWidth = dp(2.8f)
+        strokeWidth = dp(if (isNarrowBanner) 2.2f else 2.8f)
     }
-    canvas.drawCircle(badgeCx, badgeCy, badgeR + dp(3f), haloPaint)
+    canvas.drawCircle(badgeCx, badgeCy, badgeR + dp(2.5f), haloPaint)
     canvas.drawCircle(badgeCx, badgeCy, badgeR, badgeFill)
     canvas.drawCircle(badgeCx, badgeCy, badgeR, badgeRing)
 
     val badgeSymbolPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.textPrimary
-        textSize = dp(13f)
+        textSize = dp(if (isNarrowBanner) 10.5f else 13f)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
     val symOffset = (badgeSymbolPaint.descent() + badgeSymbolPaint.ascent()) / 2f
     canvas.drawText("Ø", badgeCx, badgeCy - symOffset, badgeSymbolPaint)
 
-    // Right text block: "Ø Mittelwert (N Stationen)", big primary average, ALL secondary averages wrapped
+    // Right text block: shrink-to-fit horizontally & vertically so nothing clips on narrow widgets
     val orderedMetrics = WidgetMetric.entries.filter { it in metrics }
         .ifEmpty { listOf(WidgetMetric.TEMPERATURE) }
     val primaryMetric = orderedMetrics.firstOrNull { it != WidgetMetric.DISTANCE } ?: orderedMetrics.first()
@@ -1316,64 +1403,93 @@ private fun renderAverageBannerBitmap(
     fun avgFor(metric: WidgetMetric): Double? =
         avgStations.mapNotNull { extractMetricValue(it, metric) }.takeIf { it.isNotEmpty() }?.average()
 
-    val primaryStr = formatMetricValue(primaryMetric, avgFor(primaryMetric), compact = false) ?: "–"
+    val primaryStr = formatMetricValue(primaryMetric, avgFor(primaryMetric), compact = isNarrowBanner) ?: "–"
     val subTokens = secondaryMetrics
         .filter { it != WidgetMetric.DISTANCE || secondaryMetrics.size == 1 }
-        .mapNotNull { m -> formatMetricValue(m, avgFor(m), compact = false) }
+        .mapNotNull { m -> formatMetricValue(m, avgFor(m), compact = isNarrowBanner) }
 
-    val textLeft = badgeCx + badgeR + dp(12f)
-    val textMaxW = (rect.right - dp(10f) - textLeft).coerceAtLeast(dp(60f))
+    val textLeft = badgeCx + badgeR + dp(if (isNarrowBanner) 8f else 12f)
+    val textMaxW = (rect.right - dp(8f) - textLeft).coerceAtLeast(dp(44f))
+    val availTextH = (rect.height() - dp(8f)).coerceAtLeast(dp(20f))
+
+    val stationWord = if (avgStations.size == 1) "Station" else "Stationen"
+    val headerLabel = if (isNarrowBanner) {
+        "Ø Mittel (${avgStations.size})"
+    } else {
+        "Ø Mittelwert (${avgStations.size} $stationWord)"
+    }
+    val bannerTrendSuffix = if (primaryMetric == WidgetMetric.TEMPERATURE && averageTrend != null) {
+        " ${trendArrow(averageTrend)}"
+    } else ""
+    val fullPrimary = "$primaryStr$bannerTrendSuffix"
 
     val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.textSecondary
-        textSize = dp(9.5f * textScale)
         typeface = Typeface.DEFAULT_BOLD
     }
     val primaryPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (primaryMetric == WidgetMetric.TEMPERATURE) accentColor else palette.textPrimary
-        textSize = dp(16f * textScale)
         typeface = Typeface.DEFAULT_BOLD
     }
     val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.textSecondary
-        textSize = dp(10.0f * textScale)
     }
 
-    val lines = wrapTokensToLines(subTokens, detailPaint, textMaxW)
-    val headerH = headerPaint.descent() - headerPaint.ascent()
-    val primaryH = primaryPaint.descent() - primaryPaint.ascent()
-    val detailH = detailPaint.descent() - detailPaint.ascent()
-    val lineGap = dp(2.5f)
-    val totalH = headerH + dp(1.5f) + primaryH + lines.size * (detailH + lineGap)
-    var y = rect.centerY() - totalH / 2f
+    var bScale = 1.0f
+    var lines = emptyList<String>()
+    var headerH = 0f
+    var primaryH = 0f
+    var detailH = 0f
+    val lineGap = dp(2.2f)
+    for (attempt in 0 until 16) {
+        headerPaint.textSize = dp((9.5f * textScale * bScale).coerceAtLeast(6.0f))
+        primaryPaint.textSize = dp((15.5f * textScale * bScale).coerceAtLeast(8.5f))
+        detailPaint.textSize = dp((9.8f * textScale * bScale).coerceAtLeast(6.0f))
+        lines = wrapTokensToLines(subTokens, detailPaint, textMaxW)
+        headerH = headerPaint.descent() - headerPaint.ascent()
+        primaryH = primaryPaint.descent() - primaryPaint.ascent()
+        detailH = detailPaint.descent() - detailPaint.ascent()
+        val totH = headerH + dp(1.5f) + primaryH + lines.size * (detailH + lineGap)
+        val fitsW = headerPaint.measureText(headerLabel) <= textMaxW &&
+            primaryPaint.measureText(fullPrimary) <= textMaxW &&
+            subTokens.all { detailPaint.measureText(it) <= textMaxW }
+        if (fitsW && totH <= availTextH + 0.5f) break
+        bScale *= 0.90f
+    }
 
-    val stationWord = if (avgStations.size == 1) "Station" else "Stationen"
-    val bannerTrendSuffix = if (primaryMetric == WidgetMetric.TEMPERATURE && averageTrend != null) {
-        " ${trendArrow(averageTrend)}"
-    } else ""
-    canvas.drawText("Ø Mittelwert (${avgStations.size} $stationWord)", textLeft, y - headerPaint.ascent(), headerPaint)
+    val totalH = headerH + dp(1.5f) + primaryH + lines.size * (detailH + lineGap)
+    var y = rect.top + dp(4f) + ((availTextH - totalH) / 2f).coerceAtLeast(0f)
+
+    canvas.save()
+    canvas.clipRect(rect)
+    val safeHeader = TextUtils.ellipsize(headerLabel, headerPaint, textMaxW, TextUtils.TruncateAt.END).toString()
+    canvas.drawText(safeHeader, textLeft, y - headerPaint.ascent(), headerPaint)
     y += headerH + dp(1.5f)
 
-    canvas.drawText("$primaryStr$bannerTrendSuffix", textLeft, y - primaryPaint.ascent(), primaryPaint)
+    canvas.drawText(fullPrimary, textLeft, y - primaryPaint.ascent(), primaryPaint)
     y += primaryH + lineGap
 
     lines.forEach { line ->
-        canvas.drawText(line, textLeft, y - detailPaint.ascent(), detailPaint)
+        if (y + detailH <= rect.bottom - dp(2f)) {
+            canvas.drawText(line, textLeft, y - detailPaint.ascent(), detailPaint)
+        }
         y += detailH + lineGap
     }
+    canvas.restore()
 
     return bmp
 }
 
 private fun computeAverageGraphicLayout(
-    widgetSize: DpSize,
+    availWdp: Float,
+    availHdp: Float,
     totalCount: Int
 ): AverageGraphicLayout {
     val n = totalCount.coerceIn(1, 8)
-    val availWdp = (widgetSize.width.value - 20f).coerceAtLeast(180f)
-    val availHdp = (widgetSize.height.value - 56f).coerceAtLeast(88f)
+    val safeW = availWdp.coerceAtLeast(100f)
+    val safeH = availHdp.coerceAtLeast(52f)
     val pad = 3f
-    val isTall = (availHdp / availWdp) >= 0.62f
+    val isTall = (safeH / safeW) >= 0.62f
 
     val hubCxDp: Float
     val hubCyDp: Float
@@ -1382,62 +1498,62 @@ private fun computeAverageGraphicLayout(
 
     // Use top/bottom uniform-width grid for tall widgets with 1..4 stations (or very narrow widgets),
     // and left/right uniform-width columns around the center hub for wide widgets or 5..8 stations.
-    val useTopBottomLayout = isTall && (n <= 4 || availWdp < 210f)
+    val useTopBottomLayout = isTall && (n <= 4 || safeW < 210f)
 
     if (useTopBottomLayout) {
-        val colW = ((availWdp - pad * 3f) / 2f).coerceAtLeast(78f)
+        val colW = ((safeW - pad * 3f) / 2f).coerceAtLeast(44f)
         when (n) {
             1 -> {
-                val cardW = (availWdp * 0.72f).coerceAtLeast(colW)
-                val cardH = (availHdp * 0.38f).coerceIn(42f, 210f)
-                val topRect = RectF(availWdp / 2f - cardW / 2f, pad, availWdp / 2f + cardW / 2f, pad + cardH)
+                val cardW = (safeW * 0.72f).coerceAtLeast(colW).coerceAtMost(safeW - pad * 2f)
+                val cardH = (safeH * 0.38f).coerceIn(36f, 210f)
+                val topRect = RectF(safeW / 2f - cardW / 2f, pad, safeW / 2f + cardW / 2f, pad + cardH)
                 cardRectsDp.add(topRect)
-                val remH = (availHdp - topRect.bottom - pad).coerceAtLeast(52f)
-                hubCxDp = availWdp / 2f
+                val remH = (safeH - topRect.bottom - pad).coerceAtLeast(44f)
+                hubCxDp = safeW / 2f
                 hubCyDp = topRect.bottom + remH / 2f
-                hubRDp = min(remH * 0.42f, availWdp * 0.28f).coerceIn(26f, 115f)
+                hubRDp = min(remH * 0.42f, safeW * 0.28f).coerceIn(22f, 115f)
             }
 
             2 -> {
-                val cardH = (availHdp * 0.31f).coerceIn(38f, 190f)
-                val topRect = RectF(availWdp / 2f - colW / 2f, pad, availWdp / 2f + colW / 2f, pad + cardH)
-                val botRect = RectF(availWdp / 2f - colW / 2f, availHdp - pad - cardH, availWdp / 2f + colW / 2f, availHdp - pad)
+                val cardH = (safeH * 0.31f).coerceIn(34f, 190f)
+                val topRect = RectF(safeW / 2f - colW / 2f, pad, safeW / 2f + colW / 2f, pad + cardH)
+                val botRect = RectF(safeW / 2f - colW / 2f, safeH - pad - cardH, safeW / 2f + colW / 2f, safeH - pad)
                 cardRectsDp.add(topRect)
                 cardRectsDp.add(botRect)
                 val gap = (botRect.top - topRect.bottom).coerceAtLeast(24f)
-                hubCxDp = availWdp / 2f
+                hubCxDp = safeW / 2f
                 hubCyDp = (topRect.bottom + botRect.top) / 2f
-                hubRDp = min(gap * 0.42f, availWdp * 0.26f).coerceIn(24f, 108f)
+                hubRDp = min(gap * 0.42f, safeW * 0.26f).coerceIn(20f, 108f)
             }
 
             3 -> {
-                val cardH = (availHdp * 0.31f).coerceIn(38f, 190f)
-                val topRect = RectF(availWdp / 2f - colW / 2f, pad, availWdp / 2f + colW / 2f, pad + cardH)
-                val botLeft = RectF(pad, availHdp - pad - cardH, pad + colW, availHdp - pad)
-                val botRight = RectF(availWdp - pad - colW, availHdp - pad - cardH, availWdp - pad, availHdp - pad)
+                val cardH = (safeH * 0.31f).coerceIn(34f, 190f)
+                val topRect = RectF(safeW / 2f - colW / 2f, pad, safeW / 2f + colW / 2f, pad + cardH)
+                val botLeft = RectF(pad, safeH - pad - cardH, pad + colW, safeH - pad)
+                val botRight = RectF(safeW - pad - colW, safeH - pad - cardH, safeW - pad, safeH - pad)
                 cardRectsDp.add(topRect)
                 cardRectsDp.add(botLeft)
                 cardRectsDp.add(botRight)
                 val gap = (botLeft.top - topRect.bottom).coerceAtLeast(24f)
-                hubCxDp = availWdp / 2f
+                hubCxDp = safeW / 2f
                 hubCyDp = (topRect.bottom + botLeft.top) / 2f
-                hubRDp = min(gap * 0.42f, availWdp * 0.26f).coerceIn(24f, 108f)
+                hubRDp = min(gap * 0.42f, safeW * 0.26f).coerceIn(20f, 108f)
             }
 
             4 -> {
-                val cardH = (availHdp * 0.31f).coerceIn(38f, 190f)
+                val cardH = (safeH * 0.31f).coerceIn(34f, 190f)
                 val topLeft = RectF(pad, pad, pad + colW, pad + cardH)
-                val topRight = RectF(availWdp - pad - colW, pad, availWdp - pad, pad + cardH)
-                val botLeft = RectF(pad, availHdp - pad - cardH, pad + colW, availHdp - pad)
-                val botRight = RectF(availWdp - pad - colW, availHdp - pad - cardH, availWdp - pad, availHdp - pad)
+                val topRight = RectF(safeW - pad - colW, pad, safeW - pad, pad + cardH)
+                val botLeft = RectF(pad, safeH - pad - cardH, pad + colW, safeH - pad)
+                val botRight = RectF(safeW - pad - colW, safeH - pad - cardH, safeW - pad, safeH - pad)
                 cardRectsDp.add(topLeft)
                 cardRectsDp.add(topRight)
                 cardRectsDp.add(botLeft)
                 cardRectsDp.add(botRight)
                 val gap = (botLeft.top - topLeft.bottom).coerceAtLeast(24f)
-                hubCxDp = availWdp / 2f
+                hubCxDp = safeW / 2f
                 hubCyDp = (topLeft.bottom + botLeft.top) / 2f
-                hubRDp = min(gap * 0.42f, availWdp * 0.26f).coerceIn(24f, 108f)
+                hubRDp = min(gap * 0.42f, safeW * 0.26f).coerceIn(20f, 108f)
             }
 
             else -> {
@@ -1447,17 +1563,17 @@ private fun computeAverageGraphicLayout(
                 val botRows = (botCount + 1) / 2
                 val totalRows = topRows + botRows
                 val vGap = 5f
-                val minHubZone = (availHdp * 0.26f).coerceIn(54f, 165f)
-                val cardH = ((availHdp - minHubZone - pad * 2f - vGap * (totalRows - 1)) / totalRows)
-                    .coerceIn(28f, 150f)
+                val minHubZone = (safeH * 0.26f).coerceIn(50f, 165f)
+                val cardH = ((safeH - minHubZone - pad * 2f - vGap * (totalRows - 1)) / totalRows)
+                    .coerceIn(26f, 150f)
 
                 fun addGridRow(yTop: Float, countInRow: Int) {
                     if (countInRow == 1) {
-                        val left = availWdp / 2f - colW / 2f
+                        val left = safeW / 2f - colW / 2f
                         cardRectsDp.add(RectF(left, yTop, left + colW, yTop + cardH))
                     } else {
                         cardRectsDp.add(RectF(pad, yTop, pad + colW, yTop + cardH))
-                        cardRectsDp.add(RectF(availWdp - pad - colW, yTop, availWdp - pad, yTop + cardH))
+                        cardRectsDp.add(RectF(safeW - pad - colW, yTop, safeW - pad, yTop + cardH))
                     }
                 }
 
@@ -1470,7 +1586,7 @@ private fun computeAverageGraphicLayout(
                 val topBlockBottom = pad + topRows * cardH + (topRows - 1).coerceAtLeast(0) * vGap
 
                 val botBlockHeight = botRows * cardH + (botRows - 1).coerceAtLeast(0) * vGap
-                val botBlockTop = availHdp - pad - botBlockHeight
+                val botBlockTop = safeH - pad - botBlockHeight
                 var remainingBot = botCount
                 for (r in 0 until botRows) {
                     val inRow = min(2, remainingBot)
@@ -1479,37 +1595,38 @@ private fun computeAverageGraphicLayout(
                 }
 
                 val gap = (botBlockTop - topBlockBottom).coerceAtLeast(24f)
-                hubCxDp = availWdp / 2f
+                hubCxDp = safeW / 2f
                 hubCyDp = (topBlockBottom + botBlockTop) / 2f
-                hubRDp = min(gap * 0.42f, availWdp * 0.24f).coerceIn(22f, 88f)
+                hubRDp = min(gap * 0.42f, safeW * 0.24f).coerceIn(20f, 88f)
             }
         }
     } else {
         if (n == 1) {
-            hubRDp = min(availHdp * 0.42f, availWdp * 0.19f).coerceIn(26f, 105f)
-            hubCxDp = pad + hubRDp + 12f
-            hubCyDp = availHdp * 0.50f
-            val cardH = (availHdp * 0.72f).coerceIn(44f, 210f)
-            val cardLeft = hubCxDp + hubRDp + 14f
-            cardRectsDp.add(RectF(cardLeft, hubCyDp - cardH / 2f, availWdp - pad, hubCyDp + cardH / 2f))
+            hubRDp = min(safeH * 0.42f, safeW * 0.19f).coerceIn(22f, 105f)
+            hubCxDp = pad + hubRDp + 10f
+            hubCyDp = safeH * 0.50f
+            val cardH = (safeH * 0.72f).coerceIn(40f, 210f)
+            val cardLeft = hubCxDp + hubRDp + 12f
+            cardRectsDp.add(RectF(cardLeft, hubCyDp - cardH / 2f, safeW - pad, hubCyDp + cardH / 2f))
         } else {
-            hubCxDp = availWdp * 0.50f
-            hubCyDp = availHdp * 0.50f
-            hubRDp = min(availHdp * 0.37f, availWdp * 0.165f).coerceIn(24f, 98f)
+            hubCxDp = safeW * 0.50f
+            hubCyDp = safeH * 0.50f
+            hubRDp = min(safeH * 0.37f, safeW * 0.165f).coerceIn(20f, 98f)
 
-            val sideGap = 7f
+            val sideGap = 6f
             val leftCount = (n + 1) / 2
             val rightCount = n - leftCount
             val maxColCount = max(leftCount, rightCount)
-            val cardW = (hubCxDp - hubRDp - sideGap - pad).coerceAtLeast(70f)
+            // Never exceed available column width so cards never overlap the hub or bleed off the right edge
+            val cardW = (hubCxDp - hubRDp - sideGap - pad).coerceAtLeast(42f)
 
-            val vGap = if (maxColCount >= 3) 5f else 6f
-            val cardH = ((availHdp - pad * 2f - vGap * (maxColCount - 1)) / maxColCount)
-                .coerceIn(26f, 195f)
+            val vGap = if (maxColCount >= 3) 4.5f else 6f
+            val cardH = ((safeH - pad * 2f - vGap * (maxColCount - 1)) / maxColCount)
+                .coerceIn(24f, 195f)
 
             fun addColumn(count: Int, leftX: Float) {
                 val totalH = cardH * count + vGap * (count - 1).coerceAtLeast(0)
-                val startY = (availHdp - totalH) / 2f
+                val startY = (safeH - totalH) / 2f
                 for (i in 0 until count) {
                     val top = startY + i * (cardH + vGap)
                     cardRectsDp.add(RectF(leftX, top, leftX + cardW, top + cardH))
@@ -1517,13 +1634,13 @@ private fun computeAverageGraphicLayout(
             }
 
             addColumn(leftCount, pad)
-            addColumn(rightCount, hubCxDp + hubRDp + sideGap)
+            addColumn(rightCount, safeW - pad - cardW)
         }
     }
 
     return AverageGraphicLayout(
-        availWdp = availWdp,
-        availHdp = availHdp,
+        availWdp = safeW,
+        availHdp = safeH,
         hubCxDp = hubCxDp,
         hubCyDp = hubCyDp,
         hubRDp = hubRDp,
@@ -1612,6 +1729,7 @@ private fun renderAverageGraphicBitmap(
         val attempt = layoutHubLinesInsideCircle(
             hubR = hubR,
             innerInset = dp(5f),
+            titleStr = hubTitleStr,
             primaryStr = primaryHubStr,
             subTokens = subTokens,
             labelPaint = labelPaint,
@@ -1772,16 +1890,20 @@ internal fun renderWidgetLivePreviewBitmap(
         textSecondary = onSurfaceVariantColor,
         isDark = isDark
     )
-    // Add exact outer widget horizontal (20dp) and vertical+footer (56dp) insets so
-    // computeAverageGraphicLayout resolves availWdp == widthDp and availHdp == heightDp with zero distortion.
-    val previewSize = DpSize((widthDp + 20f).dp, (heightDp + 56f).dp)
-    if (displayState.showAverage && displayState.nearestStations.isNotEmpty()) {
+    if (displayState.showAverage && displayState.nearestStations.size > 1) {
         val allSlots = displayState.nearestStations.map { WidgetStationSlot(it, true) } +
             displayState.extraPinned.map { WidgetStationSlot(it, false) }
         val slots = allSlots.take(8)
-        val layout = computeAverageGraphicLayout(previewSize, slots.size)
+        val layout = computeAverageGraphicLayout(
+            availWdp = widthDp,
+            availHdp = heightDp,
+            totalCount = slots.size
+        )
+        val radialTooCompact = widthDp < 185f || heightDp < 84f
         val isScrollMode = displayState.overflowMode == WidgetOverflowMode.SCROLL
-        val needsScrollable = if (isScrollMode) {
+        val needsScrollable = if (radialTooCompact) {
+            true
+        } else if (isScrollMode) {
             val sampleRect = layout.cardRectsDp.firstOrNull()
             val cardsFit = sampleRect != null && slots.all { slot ->
                 measureRequiredCardHeightDp(
@@ -1795,7 +1917,8 @@ internal fun renderWidgetLivePreviewBitmap(
                 avgStations = displayState.nearestStations,
                 hubRDp = layout.hubRDp,
                 metrics = displayState.metrics,
-                textScale = displayState.textScale
+                textScale = displayState.textScale,
+                averageTrend = displayState.averageTrend
             )
             allSlots.size > 8 || !cardsFit || !hubFits
         } else {
@@ -1815,18 +1938,18 @@ internal fun renderWidgetLivePreviewBitmap(
         } else {
             // Faithfully preview the scrollable Banner + Cards layout inside the preview viewport
             val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
-            val wPx = (widthDp * density).toInt().coerceAtLeast(180)
-            val hPx = (heightDp * density).toInt().coerceAtLeast(90)
+            val wPx = (widthDp * density).toInt().coerceAtLeast(100)
+            val hPx = (heightDp * density).toInt().coerceAtLeast(48)
             val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             val dp: (Float) -> Float = { v -> v * density }
-            val gapDp = 6f
+            val gapDp = if (heightDp < 90f) 4f else 6f
             val bannerH = measureRequiredAverageBannerHeightDp(
                 avgStations = displayState.nearestStations,
                 widthDp = widthDp,
                 metrics = displayState.metrics,
                 textScale = displayState.textScale
-            )
+            ).coerceAtMost(heightDp)
             val bannerBmp = renderAverageBannerBitmap(
                 context = context,
                 avgStations = displayState.nearestStations,
@@ -1861,13 +1984,26 @@ internal fun renderWidgetLivePreviewBitmap(
         }
     } else {
         val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
-        val wPx = (widthDp * density).toInt().coerceAtLeast(180)
-        val hPx = (heightDp * density).toInt().coerceAtLeast(90)
+        val wPx = (widthDp * density).toInt().coerceAtLeast(100)
+        val hPx = (heightDp * density).toInt().coerceAtLeast(52)
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val dp: (Float) -> Float = { v -> v * density }
         val allCards = (displayState.nearestStations + displayState.extraPinned).take(6)
         if (allCards.isEmpty()) return bmp
+        if (allCards.size == 1) {
+            drawStationCard(
+                canvas = canvas,
+                rect = RectF(0f, 0f, wPx.toFloat(), hPx.toFloat()),
+                station = allCards.first(),
+                palette = palette,
+                metrics = displayState.metrics,
+                dp = dp,
+                textScale = displayState.textScale,
+                trend = displayState.stationTrends[allCards.first().name]
+            )
+            return bmp
+        }
         val useTwoCols = allCards.size >= 4 && widthDp >= 220f
         val rows = if (useTwoCols) allCards.chunked(2) else allCards.map { listOf(it) }
         val gapDp = 6f
@@ -1878,7 +2014,7 @@ internal fun renderWidgetLivePreviewBitmap(
             }?.coerceAtLeast(48f) ?: 56f
         } else {
             ((heightDp - (rows.size - 1).coerceAtLeast(0) * gapDp) / rows.size.coerceAtLeast(1))
-                .coerceIn(32f, 160f)
+                .coerceIn(30f, 160f)
         }
         rows.forEachIndexed { rIdx, rowStations ->
             val topDp = rIdx * (rowH + gapDp)

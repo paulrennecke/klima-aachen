@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0-beta.3
+- **„Mein Aachen“ Live-Überblick & Cockpit:** Neues Live-Cockpit am unteren Kartenrand (*Bei dir*) mit Schnell-Aktualisierung und aufklappbarem Dashboard für alle 5 Messwerte (*Temp, Wind, Böen, Feuchte, Sonne*), 1–5 nächsten Stationen (Einzelstation oder Mittelwert), Spannweite, angepinnten Favoriten, Stadtbezirks-Ranking sowie Luftqualität & Niederschlag.
+- **Offene Daten Aachen & LANUK NRW:** Neue Karten-Ebenen für **Stadtplan Aachen**, **Baumkataster Aachen** und **Stadtbezirke Aachen** (mit Live-Durchschnitten) sowie Integration der **LANUK-NRW**-Stationen – getrennt steuerbar als **NRW Live** (einheitliche Klimadarstellung, Verlaufsvergleich & Pin-Funktion) und optional zuschaltbare, kompakte **NO₂ Passiv**-Marker mit Monatsstand. Dank lokalem Cache sofort beim App-Start sichtbar.
+- **Aufgeräumte Navigation & Stationsliste:** Schneller Wechsel von Hintergrundkarte, Kartenstil (*Auto/Hell/Dunkel*) und allen Ebenen direkt im Karten-Header; eigener Tab **Luft NRW** in der Stationsliste.
+- **Kompakteres Widget & gepinnte Stationen:** Widget jetzt bis auf **`2×1`** verkleinerbar (inkl. `2×1`/`2×2`-Live-Vorschau) und gegen Abschneiden bei großen Schriften, vielen Werten oder schmalen Layouts optimiert; kein Mittelwert bei nur einer ausgewählten Station sowie eigener Schalter und Verwaltungs-Dialog zum An-/Abwählen **gepinnter Stationen** (inkl. Live-NRW-Stationen) direkt in den Widget-Einstellungen.
+
 ## v1.2.0-beta.2
 - **Homescreen-Widget behoben:** Fehler in Release-Builds behoben, durch den das Widget nicht geladen werden konnte (R8-Schutzregeln für WorkManager/Glance, Lade-Layout sowie Update auf Jetpack Glance `1.2.0` & WorkManager `2.12.0`).
 - **Formatierter Änderungsverlauf:** Markdown-Hervorhebungen (`**fett**`, `*kursiv*`, `` `Code` ``) werden im Update-Dialog und im In-App-Changelog jetzt sauber dargestellt.
