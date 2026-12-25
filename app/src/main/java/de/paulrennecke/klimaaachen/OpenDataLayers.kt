@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -523,9 +525,38 @@ internal fun AirQualityDetailSheet(
         }
     }
 
-    val availableChartMetrics = remember(activeHistory, station.hasClimateData, selectedRange) {
-        LanuvMetricType.onlineMetrics.filter { m ->
-            if (m == LanuvMetricType.WIND_DIR) return@filter false
+    val globalMapMetric = LocalSelectedMapMetric.current
+    val headerOrderedLanuvMetrics = remember {
+        listOf(
+            LanuvMetricType.TEMP,
+            LanuvMetricType.WIND,
+            LanuvMetricType.HUMIDITY,
+            LanuvMetricType.RADIATION,
+            LanuvMetricType.PM10,
+            LanuvMetricType.PM25,
+            LanuvMetricType.NO2,
+            LanuvMetricType.O3,
+            LanuvMetricType.NO,
+            LanuvMetricType.RAIN,
+            LanuvMetricType.PRESSURE
+        )
+    }
+    val preferredLanuvMetric = remember(globalMapMetric) {
+        when (globalMapMetric) {
+            MapMetric.TEMPERATURE -> LanuvMetricType.TEMP
+            MapMetric.WIND -> LanuvMetricType.WIND
+            MapMetric.HUMIDITY -> LanuvMetricType.HUMIDITY
+            MapMetric.SOLAR -> LanuvMetricType.RADIATION
+            MapMetric.PM10 -> LanuvMetricType.PM10
+            MapMetric.PM25 -> LanuvMetricType.PM25
+            MapMetric.NO2 -> LanuvMetricType.NO2
+            MapMetric.RAIN -> LanuvMetricType.RAIN
+            MapMetric.PRESSURE -> LanuvMetricType.PRESSURE
+            else -> null
+        }
+    }
+    val availableChartMetrics = remember(activeHistory, station.hasClimateData, selectedRange, headerOrderedLanuvMetrics) {
+        headerOrderedLanuvMetrics.filter { m ->
             // For 24h & 30d, climate metrics are already shown in the unified comparison chart above;
             // keep them available on 12M & Years so users can still inspect multi-year climate trends since 2010!
             if (station.hasClimateData &&
@@ -543,8 +574,12 @@ internal fun AirQualityDetailSheet(
             (activeHistory[m]?.size ?: 0) >= 2
         }
     }
-    var selectedChartMetric by remember(station.key) {
-        mutableStateOf(LanuvMetricType.NO2)
+    var selectedChartMetric by remember(station.key, preferredLanuvMetric) {
+        mutableStateOf(
+            preferredLanuvMetric?.takeIf { it in availableChartMetrics }
+                ?: availableChartMetrics.firstOrNull()
+                ?: LanuvMetricType.NO2
+        )
     }
     var compareStations by remember(station.key) { mutableStateOf<List<LanuvAirQualityStation>>(emptyList()) }
     var showCompareDialog by remember { mutableStateOf(false) }
@@ -570,6 +605,9 @@ internal fun AirQualityDetailSheet(
             }
         }
     }
+    val nrwStationUrl = remember(station.code) {
+        "https://luftqualitaet.nrw.de/index.php?station=${station.code}"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -589,7 +627,7 @@ internal fun AirQualityDetailSheet(
                 "${station.altitudeM} m"
             ),
             sourceLabel = "LANUK NRW",
-            sourceUrl = LanuvApi.SOURCE_URL,
+            sourceUrl = nrwStationUrl,
             pinned = if (station.hasClimateData) pinned else null,
             onPinnedChange = { newState ->
                 KlimaStore.setPinned(context, station.name, newState)
@@ -680,6 +718,7 @@ internal fun AirQualityDetailSheet(
                 }
             }
         } else {
+            var showLqiInfo by remember(station.key) { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLow,
@@ -695,12 +734,22 @@ internal fun AirQualityDetailSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Luftqualitätsindex (LQI NRW)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurfaceVariant
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Luftqualitätsindex (LQI NRW)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                                InlineInfoIconButton(
+                                    expanded = showLqiInfo,
+                                    contentDescription = "Erklärung zum Luftqualitätsindex",
+                                    onClick = { showLqiInfo = !showLqiInfo }
+                                )
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -734,6 +783,13 @@ internal fun AirQualityDetailSheet(
                             }
                         }
                     }
+                    ExpandableInfoBox(
+                        visible = showLqiInfo,
+                        title = "Luftqualitätsindex (LQI NRW)",
+                        body = "Der LQI des LANUK NRW bewertet die Luftqualität stündlich auf einer Skala von 1 (sehr gut) bis 5 (sehr schlecht). Ausschlaggebend ist stets der jeweils ungünstigste Schadstoff (NO₂, PM10, PM2.5 oder Ozon).",
+                        sourceLabel = "LANUK NRW · LuftQualität.NRW",
+                        sourceUrl = LanuvApi.SOURCE_URL
+                    )
                     val primaryMetricName = station.lqiPrimaryComponentKey?.let { LanuvMetricType.fromKey(it)?.fullLabel }
                     val lqiTime = formatLanuvTimestamp(station.lqiObservedAt)
                     val infoLine = listOfNotNull(
@@ -761,8 +817,15 @@ internal fun AirQualityDetailSheet(
             ).filter { it in station.latestReadings }
 
             if (aqAndRainMetrics.isNotEmpty()) {
+                val hasRain = LanuvMetricType.RAIN in aqAndRainMetrics
+                val hasPollutants = aqAndRainMetrics.any { it != LanuvMetricType.RAIN }
+                val sectionTitle = when {
+                    hasPollutants && hasRain -> "Schadstoffe & Niederschlag (Stundenmittel)"
+                    hasRain -> "Niederschlag (Stundenmittel)"
+                    else -> "Schadstoffe (Stundenmittel)"
+                }
                 LanuvReadingsCard(
-                    title = "Schadstoffe & Niederschlag (Stundenmittel)",
+                    title = sectionTitle,
                     metrics = aqAndRainMetrics,
                     station = station
                 )
@@ -771,6 +834,7 @@ internal fun AirQualityDetailSheet(
 
         // Interactive Multi-Range Air Quality & Long-Term History Chart (24h · 30 T · 12 M · Jahre seit 2010)
         // Layout mirrors the "Verlauf" card of the other stations: title + compare pill, range selector, icon metric selector
+        var showAqChartInfo by remember(station.key) { mutableStateOf(false) }
         Card(
             colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
             border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
@@ -787,11 +851,21 @@ internal fun AirQualityDetailSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = if (station.hasClimateData) "Luftqualität & Verlauf" else "NO₂-Verlauf",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Luftqualität",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            InlineInfoIconButton(
+                                expanded = showAqChartInfo,
+                                contentDescription = "Erklärung zum Luftqualitätsverlauf",
+                                onClick = { showAqChartInfo = !showAqChartInfo }
+                            )
+                        }
                         Text(
                             text = selectedRange.fullLabel,
                             style = MaterialTheme.typography.labelSmall,
@@ -832,6 +906,14 @@ internal fun AirQualityDetailSheet(
                         }
                     }
                 }
+
+                ExpandableInfoBox(
+                    visible = showAqChartInfo,
+                    title = "Luftqualität · Verlauf & Einordnung",
+                    body = "Zeigt amtliche Zeitreihen des LANUK NRW für Luftschadstoffe (NO₂, PM10, PM2.5, O₃ und NO in µg/m³) über 24 Stunden, 30 Tage, 12 Monate oder Jahre seit 2010. Tippe oder wische im Diagramm für Einzelwerte; über „Vergleich“ lassen sich weitere Aachener Messstellen einblenden.",
+                    sourceLabel = "LANUK NRW · LuftQualität.NRW",
+                    sourceUrl = LanuvApi.SOURCE_URL
+                )
 
                 // Connected time range selector
                 Row(
@@ -1029,112 +1111,163 @@ internal fun AirQualityDetailSheet(
                         val yMin = if (isBarChart) 0.0 else if (chartMetric == LanuvMetricType.TEMP) (scaleMin - span * 0.12) else (scaleMin - span * 0.12).coerceAtLeast(0.0)
                         val yMax = scaleMax + span * 0.15
 
-                        Box(
+                        val yTickCount = 4
+                        val yTicks = List(yTickCount) { i ->
+                            yMax - ((yMax - yMin) * i / (yTickCount - 1))
+                        }
+
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(155.dp)
-                                .pointerInput(pts) {
-                                    detectTapGestures { offset ->
-                                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        selectedIdx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
-                                    }
-                                }
-                                .pointerInput(pts) {
-                                    detectHorizontalDragGestures(
-                                        onDragEnd = { selectedIdx = null },
-                                        onDragCancel = { selectedIdx = null }
-                                    ) { change, _ ->
-                                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        selectedIdx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
-                                    }
-                                }
+                                .height(165.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ComposeCanvas(modifier = Modifier.fillMaxSize().padding(top = 6.dp, bottom = 6.dp)) {
-                                val w = size.width
-                                val h = size.height
-                                for (g in 0..2) {
-                                    val gy = h * g / 2f
-                                    drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx())
+                            Column(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .fillMaxHeight()
+                                    .padding(vertical = 4.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                yTicks.forEach { tick ->
+                                    Text(
+                                        text = String.format(Locale.GERMANY, "%.${chartMetric.minDecimals}f", tick),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
                                 }
+                            }
 
-                                if (isBarChart) {
-                                    val barW = (w / pts.size) * 0.64f
-                                    val step = w / pts.size
-                                    pts.forEachIndexed { idx, p ->
-                                        val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
-                                        val barH = (h * ratio).coerceAtLeast(if (p.value > 0) 3.dp.toPx() else 0f)
-                                        if (barH > 0f) {
-                                            drawRoundRect(
-                                                color = if (idx == selectedIdx) lineColor else lineColor.copy(alpha = 0.78f),
-                                                topLeft = Offset(idx * step + (step - barW) / 2f, h - barH),
-                                                size = Size(barW, barH),
-                                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                                            )
+                            Spacer(Modifier.width(6.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .pointerInput(pts) {
+                                        detectTapGestures { offset ->
+                                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            selectedIdx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
                                         }
                                     }
-                                } else {
-                                    val path = ComposePath()
-                                    val fillPath = ComposePath()
-                                    pts.forEachIndexed { idx, p ->
-                                        val px = w * idx / (pts.size - 1).coerceAtLeast(1)
-                                        val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
-                                        val py = h * (1f - ratio)
-                                        if (idx == 0) {
-                                            path.moveTo(px, py)
-                                            fillPath.moveTo(px, h)
-                                            fillPath.lineTo(px, py)
-                                        } else {
-                                            path.lineTo(px, py)
-                                            fillPath.lineTo(px, py)
+                                    .pointerInput(pts) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = { selectedIdx = null },
+                                            onDragCancel = { selectedIdx = null }
+                                        ) { change, _ ->
+                                            val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            selectedIdx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
                                         }
                                     }
-                                    fillPath.lineTo(w, h)
-                                    fillPath.close()
+                            ) {
+                                ComposeCanvas(modifier = Modifier.fillMaxSize().padding(top = 6.dp, bottom = 6.dp)) {
+                                    val w = size.width
+                                    val h = size.height
+                                    for (g in 0 until yTickCount) {
+                                        val gy = h * g / (yTickCount - 1).toFloat()
+                                        drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx())
+                                    }
 
-                                    drawPath(
-                                        path = fillPath,
-                                        brush = Brush.verticalGradient(
-                                            listOf(lineColor.copy(alpha = 0.22f), lineColor.copy(alpha = 0.0f))
-                                        )
-                                    )
-                                    drawPath(
-                                        path = path,
-                                        color = lineColor,
-                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                    )
-                                    compareSeries.forEach { (_, cPts, cColor) ->
-                                        val cPath = ComposePath()
-                                        cPts.forEachIndexed { idx, p ->
-                                            val px = w * idx / (cPts.size - 1).coerceAtLeast(1)
+                                    if (isBarChart) {
+                                        val barW = (w / pts.size) * 0.64f
+                                        val step = w / pts.size
+                                        pts.forEachIndexed { idx, p ->
+                                            val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
+                                            val barH = (h * ratio).coerceAtLeast(if (p.value > 0) 3.dp.toPx() else 0f)
+                                            if (barH > 0f) {
+                                                drawRoundRect(
+                                                    color = if (idx == selectedIdx) lineColor else lineColor.copy(alpha = 0.78f),
+                                                    topLeft = Offset(idx * step + (step - barW) / 2f, h - barH),
+                                                    size = Size(barW, barH),
+                                                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val path = ComposePath()
+                                        val fillPath = ComposePath()
+                                        pts.forEachIndexed { idx, p ->
+                                            val px = w * idx / (pts.size - 1).coerceAtLeast(1)
                                             val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
                                             val py = h * (1f - ratio)
-                                            if (idx == 0) cPath.moveTo(px, py) else cPath.lineTo(px, py)
+                                            if (idx == 0) {
+                                                path.moveTo(px, py)
+                                                fillPath.moveTo(px, h)
+                                                fillPath.lineTo(px, py)
+                                            } else {
+                                                path.lineTo(px, py)
+                                                fillPath.lineTo(px, py)
+                                            }
                                         }
+                                        fillPath.lineTo(w, h)
+                                        fillPath.close()
+
                                         drawPath(
-                                            path = cPath,
-                                            color = cColor,
-                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                            path = fillPath,
+                                            brush = Brush.verticalGradient(
+                                                listOf(lineColor.copy(alpha = 0.22f), lineColor.copy(alpha = 0.0f))
+                                            )
                                         )
-                                    }
-                                    selectedIdx?.let { idx ->
-                                        val p = pts[idx]
-                                        val px = w * idx / (pts.size - 1).coerceAtLeast(1)
-                                        val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
-                                        val py = h * (1f - ratio)
-                                        drawLine(lineColor.copy(alpha = 0.45f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.dp.toPx())
-                                        drawCircle(lineColor, radius = 5.dp.toPx(), center = Offset(px, py))
+                                        drawPath(
+                                            path = path,
+                                            color = lineColor,
+                                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                        )
+                                        compareSeries.forEach { (_, cPts, cColor) ->
+                                            val cPath = ComposePath()
+                                            cPts.forEachIndexed { idx, p ->
+                                                val px = w * idx / (cPts.size - 1).coerceAtLeast(1)
+                                                val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
+                                                val py = h * (1f - ratio)
+                                                if (idx == 0) cPath.moveTo(px, py) else cPath.lineTo(px, py)
+                                            }
+                                            drawPath(
+                                                path = cPath,
+                                                color = cColor,
+                                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                            )
+                                        }
+                                        selectedIdx?.let { idx ->
+                                            val p = pts[idx]
+                                            val px = w * idx / (pts.size - 1).coerceAtLeast(1)
+                                            val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
+                                            val py = h * (1f - ratio)
+                                            drawLine(lineColor.copy(alpha = 0.45f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.dp.toPx())
+                                            drawCircle(lineColor, radius = 5.dp.toPx(), center = Offset(px, py))
+                                        }
                                     }
                                 }
                             }
                         }
 
+                        val xLabelCount = minOf(5, pts.size)
+                        val xLabelIndices = remember(pts, xLabelCount) {
+                            if (xLabelCount <= 1) listOf(0)
+                            else List(xLabelCount) { i ->
+                                ((i.toFloat() / (xLabelCount - 1)) * pts.lastIndex).roundToInt()
+                            }.distinct()
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 48.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(pts.first().hourLabel, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            Text(pts[pts.size / 2].hourLabel, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            Text(pts.last().hourLabel, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            xLabelIndices.forEach { idx ->
+                                val pt = pts[idx]
+                                val rawLabel = pt.hourLabel.ifBlank {
+                                    if (pt.timestamp.length >= 16) pt.timestamp.substring(11, 16)
+                                    else pt.timestamp.take(10)
+                                }
+                                Text(
+                                    text = rawLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 } else if (!isLoadingHistory) {
@@ -1192,6 +1325,7 @@ internal fun AirQualityDetailSheet(
 
         // Lab & Annual Balance Card (PM10 exceedance days + Benzol, Ruß, BaP, Heavy Metals)
         if (!station.isPassiveSampler && (isLoadingAnnual || annualSummary?.let { it.pm10Exceedances.isNotEmpty() || it.labValues.isNotEmpty() } == true)) {
+            var showLabInfo by remember(station.key) { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLow,
@@ -1203,17 +1337,34 @@ internal fun AirQualityDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Labor- & Jahresbilanz (LANUK NRW)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Labor- & Jahresbilanz (LANUK NRW)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            InlineInfoIconButton(
+                                expanded = showLabInfo,
+                                contentDescription = "Erklärung zu Labor- und Jahreswerten",
+                                onClick = { showLabInfo = !showLabInfo }
+                            )
+                        }
                         Text(
                             text = "Filter- & Sorbens-Auswertungen werden zeitverzögert als Jahreswerte veröffentlicht.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
                     }
+                    ExpandableInfoBox(
+                        visible = showLabInfo,
+                        title = "Labor- & Jahresbilanz",
+                        body = "PM10-Überschreitungstage zählen Tage mit einem Tagesmittel > 50 µg/m³ (EU-Grenzwert: max. 35 Tage pro Jahr). Stoffe wie Benzol (Grenzwert 5 µg/m³), Ruß (EC), Benzo(a)pyren (Zielwert 1 ng/m³) und Schwermetalle werden auf Filtern gesammelt und im Labor als Jahresmittel ausgewertet.",
+                        sourceLabel = "Umweltbundesamt · Luftschadstoffe",
+                        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe-im-ueberblick"
+                    )
 
                     if (isLoadingAnnual) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -1303,7 +1454,7 @@ internal fun AirQualityDetailSheet(
                 }
             }
         }
-        StationIgnoreFooter(station.name)
+        StationIgnoreFooter(station.name, originalDataUrl = nrwStationUrl)
     }
 }
 
@@ -1320,6 +1471,46 @@ private fun lanuvMetricIcon(metric: LanuvMetricType): ImageVector = when (metric
     else -> Icons.Default.Science
 }
 
+private data class MetricInfoSpec(
+    val body: String,
+    val sourceLabel: String,
+    val sourceUrl: String
+)
+
+private fun lanuvMetricExplanation(metric: LanuvMetricType): MetricInfoSpec? = when (metric) {
+    LanuvMetricType.NO2 -> MetricInfoSpec(
+        body = "Stickstoffdioxid (NO₂) ist ein Reizgas, das vor allem aus Straßenverkehr und Verbrennungsanlagen stammt. EU-Jahresgrenzwert: 40 µg/m³ (WHO-Empfehlung: 10 µg/m³); Stundenwerte > 200 µg/m³ gelten als stark erhöht.",
+        sourceLabel = "Umweltbundesamt · Stickstoffoxide",
+        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/stickstoffoxide"
+    )
+    LanuvMetricType.PM10 -> MetricInfoSpec(
+        body = "Feinstaubpartikel mit ≤ 10 µm Durchmesser aus Verkehr, Reifen-/Bremsenabrieb, Heizungen und Natur. EU-Tagesgrenzwert: 50 µg/m³ (max. 35 Tage/Jahr), WHO-Richtwert (24 h): 45 µg/m³.",
+        sourceLabel = "Umweltbundesamt · Feinstaub",
+        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/feinstaub"
+    )
+    LanuvMetricType.PM25 -> MetricInfoSpec(
+        body = "Besonders feine, lungengängige Partikel (≤ 2,5 µm), die tief in die Atemwege gelangen können. EU-Jahresgrenzwert: 25 µg/m³, WHO-Richtwert (24 h): 15 µg/m³.",
+        sourceLabel = "Umweltbundesamt · Feinstaub",
+        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/feinstaub"
+    )
+    LanuvMetricType.O3 -> MetricInfoSpec(
+        body = "Bodennahes Ozon (O₃) entsteht bei starker Sonneneinstrahlung aus Vorläuferstoffen (Sommersmog) und reizt Atemwege. Informationsschwelle: 180 µg/m³ (1h), WHO-Richtwert (8h): 100 µg/m³.",
+        sourceLabel = "Umweltbundesamt · Ozon",
+        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/ozon"
+    )
+    LanuvMetricType.NO -> MetricInfoSpec(
+        body = "Stickstoffmonoxid (NO) entsteht direkt bei Verbrennungsvorgängen (z. B. Motoren), wandelt sich in der Luft rasch in NO₂ um und baut dabei Ozon ab.",
+        sourceLabel = "Umweltbundesamt · Stickstoffoxide",
+        sourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/stickstoffoxide"
+    )
+    LanuvMetricType.RAIN -> MetricInfoSpec(
+        body = "1 mm Niederschlag entspricht 1 Liter Wasser pro Quadratmeter. Einordnung: < 0,5 mm/h leichter Regen, 0,5–4 mm/h mäßiger Regen, > 10 mm/h Starkregen.",
+        sourceLabel = "DWD Wetterlexikon",
+        sourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
+    )
+    else -> null
+}
+
 @Composable
 private fun LanuvReadingsCard(
     title: String,
@@ -1327,6 +1518,9 @@ private fun LanuvReadingsCard(
     station: LanuvAirQualityStation
 ) {
     val cs = MaterialTheme.colorScheme
+    var expandedMetric by remember(station.key, metrics) { mutableStateOf<LanuvMetricType?>(null) }
+    val expandedInfo = expandedMetric?.let { lanuvMetricExplanation(it) }
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerLow,
@@ -1354,26 +1548,36 @@ private fun LanuvReadingsCard(
                                 "${LanuvApi.germanCompassLabel(deg)} · ${deg.roundToInt()}°"
                             }
                         } else null
+                        val hasInfo = lanuvMetricExplanation(metric) != null
+                        val isExpanded = hasInfo && expandedMetric == metric
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = cs.surfaceContainerHigh,
-                            modifier = Modifier.weight(1f)
+                            border = if (isExpanded) BorderStroke(1.dp, cs.primary.copy(alpha = 0.6f)) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (hasInfo) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                expandedMetric = if (isExpanded) null else metric
+                                            }
+                                    } else Modifier
+                                )
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (metric == LanuvMetricType.RAIN || metric == LanuvMetricType.HUMIDITY) {
-                                            Icons.Default.WaterDrop
-                                        } else {
-                                            Icons.Default.Air
-                                        },
+                                        imageVector = lanuvMetricIcon(metric),
                                         contentDescription = null,
                                         tint = cs.primary,
                                         modifier = Modifier.size(14.dp)
@@ -1383,8 +1587,17 @@ private fun LanuvReadingsCard(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = cs.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    if (hasInfo) {
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Default.Info else Icons.Outlined.Info,
+                                            contentDescription = "Erklärung zu ${metric.fullLabel}",
+                                            tint = if (isExpanded) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = "${reading.displayText} ${metric.unit}",
@@ -1416,6 +1629,13 @@ private fun LanuvReadingsCard(
                     }
                 }
             }
+            ExpandableInfoBox(
+                visible = expandedMetric != null && expandedInfo != null,
+                title = expandedMetric?.fullLabel.orEmpty(),
+                body = expandedInfo?.body.orEmpty(),
+                sourceLabel = expandedInfo?.sourceLabel,
+                sourceUrl = expandedInfo?.sourceUrl
+            )
         }
     }
 }

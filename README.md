@@ -1,8 +1,8 @@
 # Klima Aachen
 
-Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der Stadt Aachen – ergänzt um Open-Data-Kartenebenen und Luftqualitätsdaten des LANUK NRW.
+Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der Stadt Aachen – ergänzt um Open-Data-Kartenebenen, Luftqualitäts- und Niederschlagsdaten des LANUK NRW, DWD-Wetterdaten sowie optional zuschaltbare Zusatzquellen.
 
-> **Hinweis:** Privates Open-Source-Projekt, **kein offizielles Angebot der Stadt Aachen oder des LANUK NRW**. Alle Messwerte stammen aus frei zugänglichen Open-Data-Schnittstellen.
+> **Hinweis:** Privates Open-Source-Projekt, **kein offizielles Angebot der Stadt Aachen, des LANUK NRW oder des DWD**. Alle Messwerte stammen aus frei zugänglichen Open-Data-Schnittstellen.
 
 ## Download & Installation
 
@@ -11,7 +11,7 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 
 1. `klima-aachen.apk` auf dem Android-Smartphone öffnen.
 2. Einmalig „Aus dieser Quelle installieren“ erlauben.
-3. Künftige Updates prüft die App automatisch beim Start (Beta-Versionen optional unter **Einstellungen → Karte & App** aktivierbar).
+3. Künftige Updates prüft die App automatisch beim Start (inkl. optionaler Beta-Versionen und Installation älterer Versionen unter **Einstellungen → Karte & App**).
 
 ## Screenshots
 
@@ -25,34 +25,36 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 
 | Karte (Relativ & Verlauf) | Mein Aachen |
 | :---: | :---: |
-| <img src="docs/screenshots/map_live.jpg" alt="Interaktive Live-Karte über Aachen mit relativer Skala, Farbverlauf-Overlay und NRW Live" width="240" /> | <img src="docs/screenshots/overview_mein_aachen.jpg" alt="Mein Aachen Live-Überblick mit 5 Messwerten, Spannweite, Favoriten und Stadtbezirken" width="240" /> |
+| <img src="docs/screenshots/map_live.jpg" alt="Interaktive Live-Karte über Aachen mit relativer Farbskala, Farbverlauf-Overlay und NRW-Stationen" width="240" /> | <img src="docs/screenshots/overview_mein_aachen.jpg" alt="Mein Aachen Live-Überblick mit lokalem Wert, Spannweite, Favoriten und Stadtbezirken" width="240" /> |
 
 | Karten & Ebenen | Stationsdetails (inkl. NRW) |
 | :---: | :---: |
-| <img src="docs/screenshots/map_layers.jpg" alt="Schnellmenü für 6 Hintergrundkarten, Hell/Dunkel-Stil und Open-Data-Ebenen" width="240" /> | <img src="docs/screenshots/station_details_nrw.jpg" alt="Stationsdetails mit Klimawerten, LANUK NRW, Pin-Button und Verlauf" width="240" /> |
+| <img src="docs/screenshots/map_layers.jpg" alt="Schnellmenü mit visueller Kartenauswahl, Hell/Dunkel-Stil, Bäumen, Bezirken und Stations-Quellen" width="240" /> | <img src="docs/screenshots/station_details_nrw.jpg" alt="Stationsdetails mit Klimawerten, Erklär-Icons, LANUK NRW, Pin-Button und Verlauf" width="240" /> |
 
 | Verlauf & Vergleich | Warnungen |
 | :---: | :---: |
-| <img src="docs/screenshots/station_chart.jpg" alt="Interaktiver 24h- und 30-Tage-Verlauf mit Mehrfach-Stationsvergleich" width="240" /> | <img src="docs/screenshots/settings_alerts.jpg" alt="Schwellenwert-Warnungen für Hitze, Frost und Windböen" width="240" /> |
+| <img src="docs/screenshots/station_chart.jpg" alt="Interaktiver 24h- und 30-Tage-Verlauf mit Mehrfach-Stationsvergleich, Originaldaten-Link und Ausblenden" width="240" /> | <img src="docs/screenshots/settings_alerts.jpg" alt="Schwellenwert-Warnungen für Hitze, Frost, Windböen sowie optionale Zusatz-Warnungen (DWD, Starkregen, Luftqualität, Schwüle, Sonne)" width="240" /> |
 
 ## Funktionen
 
-### Live-Karte & Open-Data-Ebenen
-- **5 Messwerte live:** Temperatur, Wind, Böen (inkl. Windrichtungspfeilen), Luftfeuchtigkeit und Sonneneinstrahlung für alle Klimastationen in Aachen.
-- **6 Hintergrundkarten direkt im Header:** OpenStreetMap, **Stadtplan Aachen**, TopPlusOpen (Grau & Farbe), Basemap.de Farbe und Luftbild NRW (DOP) – jeweils mit Kartenstil **Auto / Hell / Dunkel** und einstellbarer Marker-Schriftfarbe.
-- **Zuschaltbare Ebenen:** **Baumkataster Aachen**, **Stadtbezirke Aachen** (mit Live-Schnitt), **NRW Live** (Burtscheid & Wilhelmstraße) und **NO₂ Passiv** (Adalbertsteinweg & Haaren mit Monatsstand).
-- **Farbskala & Heatmap:** Feste oder relative Farbskala sowie interpoliertes Farbverlauf-Overlay.
-- **Komfort:** Einhand-Zoom wie in Google Maps (Doppeltippen, halten & ziehen), GPS-Punkt sowie globaler & Widget-eigener Standort-Pin.
+### Live-Karte, Zeitstrahl & Open-Data-Ebenen
+- **Bis zu 10 Messwerte live:** Temperatur, Wind, Böen (inkl. Windrichtungspfeilen), Luftfeuchtigkeit, Sonneneinstrahlung und Luftdruck (Klimanetz) – sowie je nach aktiven Quellen zusätzlich **PM10**, **PM2.5**, **NO₂** und **Niederschlag (Regen)**. Die Messwert-Leiste passt sich dynamisch an die gewählten Quellen an.
+- **Historischer Zeitstrahl (24h / 30 Tage):** Über das Zeitstrahl-Symbol im Header lassen sich Karte, Farbverlauf, Stadtschnitt und „Bei dir“-Schnellansicht per Schieberegler oder Play/Pause über die letzten 24 Stunden bzw. 30 Tage zurückspulen.
+- **6 Hintergrundkarten mit visueller Vorschau:** OpenStreetMap, **Stadtplan Aachen**, TopPlusOpen (Grau & Farbe), Basemap.de Farbe und Luftbild NRW (DOP) – jeweils mit Kartenstil **Auto / Hell / Dunkel**, einstellbarer Marker-Schriftfarbe sowie kompakt zuschaltbaren Ebenen für **Baumkataster Aachen** und **Stadtbezirke Aachen** (mit Live-Schnitt).
+- **Flexible Stations-Quellen:** Standardmäßig sind **Klimanetz Aachen**, **LANUK NRW** (Online-Stationen *Burtscheid* & *Wilhelmstraße* sowie NO₂-Passivsammler) und **DWD** (*Aachen-Orsbach*, amtliche Wetterwarnungen, Pollenflug & UV-Index) verfügbar. Optional lassen sich in den Einstellungen (mit Kalibrierungshinweis) auch **RWTH** (*Physikzentrum* & *Klimageo*), **Flugplatz EDKA** und **Sensor.Community** aktivieren.
+- **Farbskala & Heatmap:** Standardmäßig mit **relativer Farbskala** und interpoliertem **Farbverlauf-Overlay** (jederzeit im Header auf feste Skala umschaltbar).
+- **Komfort:** Einhand-Zoom wie in Google Maps (Doppeltippen, halten & ziehen), dauerhaft sichtbarer GPS-Punkt sowie globaler Standort-Pin im manuellen Modus (beim Verschieben werden automatisch alle berücksichtigten Stationen angezeigt).
 
 ### „Mein Aachen“ & Stationsdetails
-- **Live-Cockpit (*Bei dir*):** Zeigt direkt am Kartenrand deinen lokalen Wert (nächste Station oder Mittelwert aus 1–5 Stationen), Luftqualität bzw. Regen und öffnet das **„Mein Aachen“**-Dashboard.
-- **Dashboard:** Schneller Wechsel zwischen allen 5 Messwerten, Stadtschnitt-Abweichung, Spannweite (Kühlste/Wärmste etc.), angepinnte Favoriten, Stadtbezirks-Ranking sowie Luftqualität & Niederschlag (LANUK NRW).
-- **Stationsliste & Details:** Getrennte Tabs für **Klimanetz** und **Luft NRW**, Suche, Extremwert-Karten, gefühlte Temperatur, Taupunkt, interaktive **24h- / 30-Tage-Verläufe** mit **Mehrfach-Vergleich** (inkl. Ø Stadt Aachen & Live-NRW-Stationen) sowie Langzeitdaten seit 2010 bei LANUK-Stationen.
+- **Live-Cockpit (*Bei dir*):** Zeigt direkt am Kartenrand deinen lokalen Wert für den aktuell gewählten Karten-Messwert (nächste Station oder Mittelwert aus 1–5 Stationen) plus Luftqualität und öffnet das **„Mein Aachen“**-Dashboard.
+- **Dashboard:** Schneller Wechsel zwischen GPS und manuellem Pin, Direkt-Aktualisierung, Schließen per Wischen, Stadtschnitt-Abweichung, Spannweite (Kühlste/Wärmste etc.), angepinnte Favoriten, Stadtbezirks-Ranking, DWD-Wetterwarnungen/Pollen/UV sowie Luftqualität & Niederschlag (LANUK NRW).
+- **Stationsliste & Details:** Einheitliche Stationsliste mit synchroner Quellen-Auswahl, Suche und Sortierung (*Nähe / Kühlste / Wärmste*). Jede Station bietet einheitliche Klimakarten (inkl. gefühlter Temperatur und Taupunkt), ausklappbare Erklärtexte mit Quellen-Links, direkten Link zu den **Originaldaten**, interaktive **24h- / 30-Tage-Verläufe** mit **Mehrfach-Vergleich** (inkl. Ø Stadt Aachen, NRW & DWD), Langzeitdaten seit 2010 bei LANUK-Stationen sowie die Möglichkeit, fehlerhafte Stationen oder einzelne Messwerte überall auszublenden.
 
-### Homescreen-Widgets & Warnungen
+### Homescreen-Widgets, Warnungen & Einstellungen
 - **Kompakt bis ausführlich (`2×1` bis `4×4`):** Skaliert von der kompakten 1-Station-Kachel bis zur mehrspaltigen Übersicht mit optionalem Mittelwert-Hub.
-- **Flexibel pro Widget:** Mehrere Widgets unabhängig konfigurierbar (GPS oder eigener Pin, 1–5 Stationen, gepinnte Stationen inkl. Live-NRW direkt in den Einstellungen verwaltbar, Messwerte, Trendpfeile, Schriftgröße, Transparenz, Update-Intervall inkl. **Aus**).
-- **Warnungen & Extras:** Optionale Schwellenwert-Warnungen (Hitze, Frost, Windböen), wechselbares App-Symbol (*Klassisch* / *Expressiv* mit Systemfarben), In-App-Changelog, automatischer Updater und Feedback-Option.
+- **Flexibel pro Widget:** Mehrere Widgets unabhängig konfigurierbar (GPS oder eigener Pin, 1–5 Stationen, gepinnte Stationen direkt in den Einstellungen verwaltbar, Messwerte, Trendpfeile, Schriftgröße, Transparenz, Update-Intervall inkl. **Aus**).
+- **Warnungen:** Schwellenwert-Warnungen für **Hitze**, **Frost** und **Windböen** sowie optional **amtliche DWD-Wetterwarnungen**, **Starkregen (24 h)**, **schlechte Luftqualität**, **Schwüle (Taupunkt)** und **starke Sonne**.
+- **Kontrolle & Extras:** Kompakte Datenquellen-Verwaltung mit Kalibrierungs-Einordnung, Ignorier-Verwaltung für Stationen & Einzelwerte, Knopf zum Wiederherstellen der Initial-Einstellungen, wechselbares App-Symbol (*Klassisch* / *Expressiv* mit Systemfarben), In-App-Changelog, automatischer Updater und Feedback-Option.
 
 <details>
 <summary><strong>Datenquellen & Danksagung</strong></summary>
@@ -60,6 +62,11 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 - **Klimadaten:** [Offene Daten Aachen](https://offenedaten.aachen.de/) / [Klimamessnetz der Stadt Aachen](https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/) (WFS-Geodienst über `geoportal.aachen.udp.regioit.de`)
 - **Open-Data-Layer Aachen:** Stadtplan Aachen, Baumkataster Aachen & Stadtbezirke Aachen ([Offene Daten Aachen](https://offenedaten.aachen.de/), `dl-de/by-2-0`)
 - **Luftqualität & Niederschlag:** [LANUK NRW – LuftQualität.NRW](https://luftqualitaet.nrw.de/) (Online-Stationen *Aachen-Burtscheid*, *Aachen Wilhelmstraße* & Passivsammler *Adalbertsteinweg*, *Haaren*)
+- **Wetter, Warnungen, Pollen & UV:** [Deutscher Wetterdienst (DWD Open Data)](https://opendata.dwd.de/) (Station *Aachen-Orsbach*, amtliche Wetterwarnungen, Pollenflug & UV-Index)
+- **Optionale Zusatzquellen (in den Einstellungen aktivierbar):**
+  - **RWTH Aachen:** [Physikzentrum](https://www.rwth-aachen.de/) & [Klimageo](https://www.klima.rwth-aachen.de/)
+  - **Flugplatz Aachen-Merzbrück (EDKA):** METAR-Wetterdaten
+  - **Sensor.Community:** [sensor.community](https://sensor.community/) (bürgerwissenschaftliche Feinstaub- & Klimasensoren im Raum Aachen)
 - **Weitere Portale:** [Umweltzwilling Aachen](https://umweltzwilling.aachen.udp.regioit.de/portal/) · [Grafana-Dashboard](https://grafana.aachen.udp.regioit.de/public-dashboards/81d1ec92d3514238a9fe24069b462c96)
 - **Hintergrundkarten:**
   - © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright) (ODbL)
@@ -71,7 +78,7 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 <details>
 <summary><strong>Entwicklung & Build</strong></summary>
 
-- **Android:** Min SDK 26 (Android 8.0) · Target SDK 34 · Compile SDK 37
+- **Android:** Min SDK 26 (Android 8.0) · Target SDK 34 · Compile SDK 37.1
 - **Stack:** Kotlin, Jetpack Compose (Material 3 Expressive), Jetpack Glance 1.2, WorkManager 2.12, osmdroid
 - **Application ID:** `de.paulrennecke.klimaaachen`
 
@@ -83,7 +90,7 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 ./gradlew :app:assembleRelease
 ```
 
-APKs landen unter `app/build/outputs/apk/debug/` bzw. `release/`. Releases (inkl. Beta-Tags wie `v1.2.0-beta.3`) werden automatisch über GitHub Actions gebaut und veröffentlicht.
+APKs landen unter `app/build/outputs/apk/debug/` bzw. `release/`. Releases (inkl. Beta-Tags wie `v1.3.0-beta.3`) werden automatisch über GitHub Actions gebaut und veröffentlicht.
 
 </details>
 

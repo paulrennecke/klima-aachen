@@ -385,13 +385,19 @@ internal fun RwthPhysikDetailSheet(
                         label = "Niederschlag",
                         value = station.rainCurrentMm?.let { "${formatNum(it, 1)} mm" } ?: "–",
                         sub = "Intensität: ${station.rainIntensityMmH?.let { formatNum(it, 1) } ?: "–"} mm/h",
-                        iconTint = Color(0xFF1E88E5)
+                        iconTint = Color(0xFF1E88E5),
+                        infoText = "1 mm Niederschlag entspricht 1 Liter Wasser pro Quadratmeter. Intensität: < 0,5 mm/h leichter Regen, 0,5–4 mm/h mäßiger Regen, > 10 mm/h Starkregen.",
+                        infoSourceLabel = "DWD Wetterlexikon",
+                        infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
                     ),
                     StationTile(
                         icon = Icons.Default.Speed,
                         label = "Luftdruck (NN)",
                         value = station.pressureSeaLevel?.let { "${formatNum(it, 1)} hPa" } ?: "–",
-                        sub = "Lokal (${station.altitudeM} m): ${station.pressureLocal?.let { formatNum(it, 1) } ?: "–"} hPa"
+                        sub = "Lokal (${station.altitudeM} m): ${station.pressureLocal?.let { formatNum(it, 1) } ?: "–"} hPa",
+                        infoText = "Luftdruck (NN) ist auf Meereshöhe umgerechnet und direkt mit Wetterkarten vergleichbar (Normaldruck ~1013 hPa). Der lokale Stationsdruck liegt auf ${station.altitudeM} m Höhe naturbedingt etwa 24 hPa darunter.",
+                        infoSourceLabel = "DWD Wetterlexikon",
+                        infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
                     )
                 )
             )
@@ -407,6 +413,6 @@ internal fun RwthPhysikDetailSheet(
             dwdOrsbachStation = dwdOrsbachStation,
             detailsScrollState = detailsScrollState
         )
-        StationIgnoreFooter(station.name)
+        StationIgnoreFooter(station.name, originalDataUrl = RwthPhysikApi.SOURCE_URL)
     }
 }

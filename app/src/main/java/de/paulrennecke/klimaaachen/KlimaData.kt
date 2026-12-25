@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
@@ -171,7 +172,12 @@ data class HistoryEntry(
     val pressure: Double? = null,
     val windSpeed: Double? = null,
     val gust: Double? = null,
-    val solarRadiation: Double? = null
+    val windDirDeg: Double? = null,
+    val solarRadiation: Double? = null,
+    val rainMm: Double? = null,
+    val pm10: Double? = null,
+    val pm25: Double? = null,
+    val no2: Double? = null
 )
 
 enum class WidgetMetric(
@@ -330,9 +336,72 @@ data class WidgetDisplayState(
 
 object KlimaStore {
     private const val PREFS = "klima"
+    private const val KEY_MIGRATION_VERSION = "prefsMigrationVersion"
+    private const val CURRENT_MIGRATION_VERSION = 131
+    @Volatile private var migratedInProcess = false
     val DEFAULT_LOCATION = 50.7753 to 6.0839
 
-    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(c: Context): SharedPreferences {
+        val raw = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!migratedInProcess) {
+            synchronized(this) {
+                if (!migratedInProcess) {
+                    runMigrationsIfNeeded(raw)
+                    migratedInProcess = true
+                }
+            }
+        }
+        return raw
+    }
+
+    /**
+     * One-time preference migrations when upgrading from older app versions.
+     * On fresh installations the keys are absent anyway, so removing them is a no-op
+     * and [KEY_MIGRATION_VERSION] is recorded immediately.
+     */
+    @SuppressLint("ApplySharedPref")
+    private fun runMigrationsIfNeeded(p: SharedPreferences) {
+        val storedVersion = p.getInt(KEY_MIGRATION_VERSION, 0)
+        if (storedVersion >= CURRENT_MIGRATION_VERSION) return
+
+        val editor = p.edit()
+        if (storedVersion < 131) {
+            // Release 1.3.1: restore initial defaults for Karte & Stil, Stations-Quellen,
+            // Fest/Relativ, Verlauf, and enabled Datenquellen.
+            editor
+                .remove("mapBaseLayer")
+                .remove("mapThemeMode")
+                .remove("darkMapEnabled")
+                .remove("mapTreeOverlay")
+                .remove("mapDistrictOverlay")
+                .remove("mapKlimanetzEnabled")
+                .remove("mapAirQualityEnabled")
+                .remove("mapPassiveNo2Enabled")
+                .remove("mapDwdEnabled")
+                .remove("mapRwthPhysikEnabled")
+                .remove("mapEdkaEnabled")
+                .remove("mapCommunityEnabled")
+                .remove("mapRelativeScale")
+                .remove("mapGradientOverlayEnabled")
+                .remove("removedSources")
+                .remove("mapRadarEnabled")
+                .remove("mapLocationMarkersEnabled")
+
+            // Remove legacy auto-seeded PM10/PM2.5 pre-deactivation for Sensor #12935.
+            if (p.getBoolean("ignoresSeededV1", false)) {
+                val legacyDefaults = setOf("Sensor #12935\u0001PM10", "Sensor #12935\u0001PM25")
+                val existingMetrics = p.getStringSet("ignoredMetrics", emptySet())?.toSet() ?: emptySet()
+                val cleaned = existingMetrics - legacyDefaults
+                if (cleaned.isEmpty()) {
+                    editor.remove("ignoredMetrics")
+                } else {
+                    editor.putStringSet("ignoredMetrics", cleaned)
+                }
+                editor.remove("ignoresSeededV1")
+            }
+        }
+        editor.putInt(KEY_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION).commit()
+    }
 
     @SuppressLint("ApplySharedPref")
     fun setUseFallback(c: Context, v: Boolean) {
@@ -529,19 +598,13 @@ object KlimaStore {
         prefs(c).edit().putInt("alert_${alert.key}_value", v.coerceIn(alert.min, alert.max)).commit()
     }
 
-    /** One-time defaults: Sensor #12935 reports unusable particulate values. The user can re-enable them. */
-    @SuppressLint("ApplySharedPref")
-    fun seedDefaultIgnores(c: Context) {
+    val DEFAULT_REMOVED_SOURCES: Set<String> = setOf("RWTH", "EDKA", "COMMUNITY")
+
+    fun removedSources(c: Context): Set<String> {
         val p = prefs(c)
-        if (p.getBoolean("ignoresSeededV1", false)) return
-        val defaults = setOf("Sensor #12935\u0001PM10", "Sensor #12935\u0001PM25")
-        p.edit()
-            .putStringSet("ignoredMetrics", ignoredMetricKeys(c) + defaults)
-            .putBoolean("ignoresSeededV1", true)
-            .commit()
+        if (!p.contains("removedSources")) return DEFAULT_REMOVED_SOURCES
+        return p.getStringSet("removedSources", DEFAULT_REMOVED_SOURCES)?.toSet() ?: DEFAULT_REMOVED_SOURCES
     }
-    fun removedSources(c: Context): Set<String> =
-        prefs(c).getStringSet("removedSources", emptySet())?.toSet() ?: emptySet()
 
     @SuppressLint("ApplySharedPref")
     fun saveRemovedSources(c: Context, sources: Set<String>) {
@@ -596,7 +659,7 @@ object KlimaStore {
 
     // --- Map Color Scale & Relative Gradient Overlay ---
     fun isMapRelativeScale(c: Context): Boolean =
-        prefs(c).getBoolean("mapRelativeScale", false)
+        prefs(c).getBoolean("mapRelativeScale", true)
 
     @SuppressLint("ApplySharedPref")
     fun setMapRelativeScale(c: Context, relative: Boolean) {
@@ -604,7 +667,7 @@ object KlimaStore {
     }
 
     fun isMapGradientOverlayEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapGradientOverlayEnabled", false)
+        prefs(c).getBoolean("mapGradientOverlayEnabled", true)
 
     @SuppressLint("ApplySharedPref")
     fun setMapGradientOverlayEnabled(c: Context, enabled: Boolean) {
@@ -673,7 +736,7 @@ object KlimaStore {
     }
 
     fun isMapAirQualityEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapAirQualityEnabled", true)
+        prefs(c).getBoolean("mapAirQualityEnabled", false)
 
     @SuppressLint("ApplySharedPref")
     fun setMapAirQualityEnabled(c: Context, enabled: Boolean) {
@@ -713,7 +776,7 @@ object KlimaStore {
     }
 
     fun isMapDwdEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapDwdEnabled", true)
+        prefs(c).getBoolean("mapDwdEnabled", false)
 
     @SuppressLint("ApplySharedPref")
     fun setMapDwdEnabled(c: Context, enabled: Boolean) {
@@ -728,16 +791,8 @@ object KlimaStore {
         prefs(c).edit().putBoolean("mapEdkaEnabled", enabled).commit()
     }
 
-    fun isMapRadarEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapRadarEnabled", false)
-
-    @SuppressLint("ApplySharedPref")
-    fun setMapRadarEnabled(c: Context, enabled: Boolean) {
-        prefs(c).edit().putBoolean("mapRadarEnabled", enabled).commit()
-    }
-
     fun isMapCommunityEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapCommunityEnabled", false)
+        prefs(c).getBoolean("mapCommunityEnabled", true)
 
     @SuppressLint("ApplySharedPref")
     fun setMapCommunityEnabled(c: Context, enabled: Boolean) {
@@ -988,6 +1043,15 @@ object KlimaStore {
             .remove("mapMarkerTextMode")
             .remove("mapBaseLayer")
             .remove("mapKlimanetzEnabled")
+            .remove("mapAirQualityEnabled")
+            .remove("mapPassiveNo2Enabled")
+            .remove("mapDwdEnabled")
+            .remove("mapRwthPhysikEnabled")
+            .remove("mapEdkaEnabled")
+            .remove("mapCommunityEnabled")
+            .remove("mapTreeOverlay")
+            .remove("mapDistrictOverlay")
+            .remove("mapRadarEnabled")
             .remove("mapLocationMarkersEnabled")
             .remove("missingMetricDisplayMode")
             .remove("widgetPinPromptDontAskAgain")
@@ -1820,6 +1884,7 @@ object KlimaApi {
                 pressure = dbl("atmosphericpressure"),
                 windSpeed = dbl("windspeed"),
                 gust = dbl("gustspeed"),
+                windDirDeg = dbl("winddirection"),
                 solarRadiation = dbl("solarradiation")
             )
             byStationMutable.getOrPut(name) { ArrayList() }.add(entry)
@@ -1898,6 +1963,9 @@ object KlimaApi {
         val ds = getHistoryDataset(is30Days = true)
         return if (stationName == CITY_AVERAGE_KEY) ds.cityAverage else ds.byStation[stationName].orEmpty()
     }
+
+    suspend fun getAllStationsHistory(is30Days: Boolean): Map<String, List<HistoryEntry>> =
+        getHistoryDataset(is30Days = is30Days).byStation
 
     fun invalidateHistoryCache() {
         history24hCache = null
@@ -1988,7 +2056,6 @@ object StationIgnores {
     private fun key(station: String, metric: String) = "$station\u0001$metric"
 
     fun refresh(c: Context) {
-        KlimaStore.seedDefaultIgnores(c)
         stations = KlimaStore.ignoredStationNames(c)
         metricKeys = KlimaStore.ignoredMetricKeys(c)
         removed = KlimaStore.removedSources(c)
@@ -2009,7 +2076,10 @@ object StationIgnores {
     fun ignoredMetrics(station: String): Set<String> =
         metricKeys.mapNotNull { k -> k.takeIf { it.startsWith("$station\u0001") }?.substringAfter('\u0001') }.toSet()
 
-    fun ignoredCount(): Int = stations.size + metricKeys.size + removed.size
+    fun allIgnoredStationNamesIncludingMetrics(): Set<String> =
+        stations + metricKeys.map { it.substringBefore('\u0001') }
+
+    fun ignoredCount(): Int = stations.size + metricKeys.size
 
     fun setStationIgnored(c: Context, name: String, ignored: Boolean) {
         KlimaStore.saveIgnores(c, if (ignored) stations + name else stations - name, metricKeys)
@@ -2029,9 +2099,15 @@ object StationIgnores {
 
     fun clearAll(c: Context) {
         KlimaStore.saveIgnores(c, emptySet(), emptySet())
-        KlimaStore.saveRemovedSources(c, emptySet())
         refresh(c)
     }
+
+    fun resetSourcesToDefault(c: Context) {
+        KlimaStore.saveRemovedSources(c, KlimaStore.DEFAULT_REMOVED_SOURCES)
+        refresh(c)
+    }
+
+    fun hasDefaultSources(): Boolean = removed == KlimaStore.DEFAULT_REMOVED_SOURCES
 }
 
 /** Returns null for fully ignored stations, otherwise the sensor with ignored measurements blanked out. */
@@ -2682,6 +2758,7 @@ data class LanuvAirQualityStation(
             observedAtWind = obsWindIso,
             isPinned = isPinned,
             pm10 = latestReadings[LanuvMetricType.PM10]?.rawValue,
+            pm25 = latestReadings[LanuvMetricType.PM25]?.rawValue,
             no2 = latestReadings[LanuvMetricType.NO2]?.rawValue,
             rainMm = rain24hSum ?: latestReadings[LanuvMetricType.RAIN]?.rawValue
         )
@@ -3225,14 +3302,24 @@ object LanuvApi {
         val humByKey = seriesMap[LanuvMetricType.HUMIDITY].orEmpty().associate { it.timestamp to it.value }
         val presByKey = seriesMap[LanuvMetricType.PRESSURE].orEmpty().associate { it.timestamp to it.value }
         val windByKey = seriesMap[LanuvMetricType.WIND].orEmpty().associate { it.timestamp to it.value }
+        val windDirByKey = seriesMap[LanuvMetricType.WIND_DIR].orEmpty().associate { it.timestamp to it.value }
         val radByKey = seriesMap[LanuvMetricType.RADIATION].orEmpty().associate { it.timestamp to it.value.coerceAtLeast(0.0) }
+        val rainByKey = seriesMap[LanuvMetricType.RAIN].orEmpty().associate { it.timestamp to it.value }
+        val pm10ByKey = seriesMap[LanuvMetricType.PM10].orEmpty().associate { it.timestamp to it.value }
+        val pm25ByKey = seriesMap[LanuvMetricType.PM25].orEmpty().associate { it.timestamp to it.value }
+        val no2ByKey = seriesMap[LanuvMetricType.NO2].orEmpty().associate { it.timestamp to it.value }
 
         val allKeys = LinkedHashSet<String>().apply {
             addAll(tempByKey.keys)
             addAll(humByKey.keys)
             addAll(presByKey.keys)
             addAll(windByKey.keys)
+            addAll(windDirByKey.keys)
             addAll(radByKey.keys)
+            addAll(rainByKey.keys)
+            addAll(pm10ByKey.keys)
+            addAll(pm25ByKey.keys)
+            addAll(no2ByKey.keys)
         }
         if (allKeys.isEmpty()) return@withContext emptyList()
 
@@ -3255,7 +3342,12 @@ object LanuvApi {
                 humidity = humByKey[tsKey],
                 pressure = presByKey[tsKey],
                 windSpeed = windByKey[tsKey],
-                solarRadiation = radByKey[tsKey]
+                windDirDeg = windDirByKey[tsKey],
+                solarRadiation = radByKey[tsKey],
+                rainMm = rainByKey[tsKey],
+                pm10 = pm10ByKey[tsKey],
+                pm25 = pm25ByKey[tsKey],
+                no2 = no2ByKey[tsKey]
             )
         }.sortedBy { it.time }
     }

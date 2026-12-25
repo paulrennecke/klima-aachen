@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.Person
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -78,10 +80,21 @@ internal enum class ChartMetric(
     val extractor: (HistoryEntry) -> Double?
 ) {
     TEMPERATURE("Temperatur", "Temp", "°C", 1, Icons.Default.Thermostat, { it.temperature }),
-    HUMIDITY("Feuchtigkeit", "Feuchte", "%", 0, Icons.Default.WaterDrop, { it.humidity }),
     WIND("Wind", "Wind", "m/s", 1, Icons.Default.Air, { it.windSpeed }),
-    PRESSURE("Luftdruck", "Druck", "hPa", 0, Icons.Default.Speed, { it.pressure }),
-    SOLAR("Sonne", "Sonne", "W/m²", 0, Icons.Default.WbSunny, { it.solarRadiation })
+    HUMIDITY("Feuchtigkeit", "Feuchte", "%", 0, Icons.Default.WaterDrop, { it.humidity }),
+    SOLAR("Sonne", "Sonne", "W/m²", 0, Icons.Default.WbSunny, { it.solarRadiation }),
+    PRESSURE("Luftdruck", "Druck", "hPa", 0, Icons.Default.Speed, { it.pressure });
+
+    companion object {
+        fun fromMapMetric(metric: MapMetric): ChartMetric? = when (metric) {
+            MapMetric.TEMPERATURE -> TEMPERATURE
+            MapMetric.WIND -> WIND
+            MapMetric.HUMIDITY -> HUMIDITY
+            MapMetric.SOLAR -> SOLAR
+            MapMetric.PRESSURE -> PRESSURE
+            else -> null
+        }
+    }
 }
 
 internal fun formatIsoTimestampLocal(iso: String): String? {
@@ -138,6 +151,9 @@ fun StationDetails(
         val stationDistrict = remember(station.lat, station.lon) {
             AachenDistricts.findDistrict(context, station.lat, station.lon)?.name
         }
+        val stationSourceUrl = remember(station.name) {
+            "https://grafana.aachen.udp.regioit.de/public-dashboards/81d1ec92d3514238a9fe24069b462c96?var-selected_station=${android.net.Uri.encode(station.name)}"
+        }
         StationDetailHeader(
             name = station.name,
             subtitle = stationSubtitle(
@@ -146,7 +162,7 @@ fun StationDetails(
                 "${formatNum(station.lat, 4)}° N, ${formatNum(station.lon, 4)}° O"
             ),
             sourceLabel = "Klimanetz",
-            sourceUrl = "https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/",
+            sourceUrl = stationSourceUrl,
             pinned = pinned,
             onPinnedChange = { newState ->
                 KlimaStore.setPinned(context, station.name, newState)
@@ -198,7 +214,7 @@ fun StationDetails(
             dwdOrsbachStation = dwdOrsbachStation,
             detailsScrollState = detailsScrollState
         )
-        StationIgnoreFooter(station.name)
+        StationIgnoreFooter(station.name, originalDataUrl = stationSourceUrl)
     }
 }
 
@@ -337,6 +353,17 @@ internal fun StationClimateCardsSection(
                     }
                 }
 
+                var expandedClimateMetric by remember(station.name) { mutableStateOf<String?>(null) }
+                val climateMetricInfos = remember {
+                    mapOf(
+                        "Gefühlt" to "Die gefühlte Temperatur berücksichtigt bei Kälte den Wind (Windchill) und bei Hitze die Luftfeuchtigkeit (Hitzeindex). So lässt sich besser einschätzen, wie warm oder kalt sich die Luft real anfühlt.",
+                        "Taupunkt" to "Temperatur, ab der Wasserdampf zu Tau oder Nebel kondensiert – zugleich ein klares Maß für Schwüle: < 10 °C angenehm trocken, 13–16 °C leicht feucht, > 16 °C schwül, > 20 °C drückend.",
+                        "Feuchtigkeit" to "Relative Luftfeuchtigkeit in Prozent der maximal möglichen Wassermenge. 40–60 % gelten als angenehm; > 80 % begünstigen Nebel, Tau oder im Sommer Schwüle.",
+                        "Luftdruck" to "Atmosphärischer Druck in hPa (Normaldruck auf Meereshöhe ~1013 hPa). Steigender Druck weist oft auf ruhigeres Wetter hin, fallender auf Fronten/Wind/Regen. Städtische Sensoren messen teils den unreduzierten Stationsdruck (höhenabhängig).",
+                        "Sonneneinstrahlung" to "Globalstrahlung in W/m². Einordnung: 0 W/m² nachts, 50–200 W/m² bei dichter Bewölkung, 400–600 W/m² bei heiterem Wetter/Frühling, 800–1000+ W/m² im klaren Hochsommermittag."
+                    )
+                }
+
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -354,18 +381,27 @@ internal fun StationClimateCardsSection(
                                 label = "Gefühlt",
                                 icon = Icons.Default.Person,
                                 value = "${formatNum(feelsLikeTemp, 1)} °C",
+                                hasInfo = true,
+                                infoExpanded = expandedClimateMetric == "Gefühlt",
+                                onToggleInfo = { expandedClimateMetric = if (expandedClimateMetric == "Gefühlt") null else "Gefühlt" },
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Taupunkt",
                                 icon = Icons.Default.WaterDrop,
                                 value = "${formatNum(dewPointTemp, 1)} °C",
+                                hasInfo = true,
+                                infoExpanded = expandedClimateMetric == "Taupunkt",
+                                onToggleInfo = { expandedClimateMetric = if (expandedClimateMetric == "Taupunkt") null else "Taupunkt" },
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Feuchtigkeit",
                                 icon = Icons.Default.Opacity,
                                 value = "${formatNum(station.humidity, 1)} %",
+                                hasInfo = true,
+                                infoExpanded = expandedClimateMetric == "Feuchtigkeit",
+                                onToggleInfo = { expandedClimateMetric = if (expandedClimateMetric == "Feuchtigkeit") null else "Feuchtigkeit" },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -378,16 +414,30 @@ internal fun StationClimateCardsSection(
                                 label = "Luftdruck",
                                 icon = Icons.Default.Speed,
                                 value = "${formatNum(station.pressure, 0)} hPa",
+                                hasInfo = true,
+                                infoExpanded = expandedClimateMetric == "Luftdruck",
+                                onToggleInfo = { expandedClimateMetric = if (expandedClimateMetric == "Luftdruck") null else "Luftdruck" },
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Sonneneinstrahlung",
                                 icon = Icons.Default.WbSunny,
                                 value = "${formatNum(station.solarRadiation, 0)} W/m²",
+                                hasInfo = true,
+                                infoExpanded = expandedClimateMetric == "Sonneneinstrahlung",
+                                onToggleInfo = { expandedClimateMetric = if (expandedClimateMetric == "Sonneneinstrahlung") null else "Sonneneinstrahlung" },
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.weight(1f))
                         }
+
+                        ExpandableInfoBox(
+                            visible = expandedClimateMetric != null,
+                            title = expandedClimateMetric.orEmpty(),
+                            body = expandedClimateMetric?.let { climateMetricInfos[it] }.orEmpty(),
+                            sourceLabel = "DWD Wetterlexikon",
+                            sourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
+                        )
                     }
                 }
 
@@ -403,6 +453,7 @@ internal fun StationClimateCardsSection(
 
         // Complete Wind (& Gusts) Card
         if (showWindCard) {
+        var showWindInfo by remember(station.name) { mutableStateOf(false) }
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -414,14 +465,32 @@ internal fun StationClimateCardsSection(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Air, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = if (showGustColumn) "Wind & Böen" else "Wind",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Air, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (showGustColumn) "Wind & Böen" else "Wind",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    InlineInfoIconButton(
+                        expanded = showWindInfo,
+                        contentDescription = "Erklärung zu Wind und Böen",
+                        onClick = { showWindInfo = !showWindInfo }
                     )
                 }
+                ExpandableInfoBox(
+                    visible = showWindInfo,
+                    title = if (showGustColumn) "Wind, Böen & Richtung" else "Wind & Richtung",
+                    body = "Windgeschwindigkeit ist der geglättete Mittelwert (1 m/s = 3,6 km/h). Böen und die 3s-Spitze zeigen kurzzeitige, stärkere Windstöße. Die Windrichtung gibt an, woher der Wind weht (z. B. West = aus Westen); σ beschreibt die Richtungsstreuung bzw. Turbulenz.",
+                    sourceLabel = "DWD Wetterlexikon",
+                    sourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -554,11 +623,15 @@ internal fun StationClimateHistoryCompareCard(
     detailsScrollState: ScrollState
 ) {
     val context = LocalContext.current
+    val globalMapMetric = LocalSelectedMapMetric.current
+    val initialChartMetric = remember(primaryKey, globalMapMetric) {
+        ChartMetric.fromMapMetric(globalMapMetric) ?: ChartMetric.TEMPERATURE
+    }
     var history24h by remember(primaryKey) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var history30d by remember(primaryKey) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var isLoadingHistory by remember(primaryKey) { mutableStateOf(true) }
     var show30Days by remember(primaryKey) { mutableStateOf(false) }
-    var selectedMetric by remember(primaryKey) { mutableStateOf(ChartMetric.TEMPERATURE) }
+    var selectedMetric by remember(primaryKey, initialChartMetric) { mutableStateOf(initialChartMetric) }
 
     var compareTargets by remember(primaryKey) { mutableStateOf<List<CompareTarget>>(emptyList()) }
     var showCompareDialog by remember(primaryKey) { mutableStateOf(false) }
@@ -1201,10 +1274,46 @@ private fun MetricTile(
     label: String,
     value: String,
     icon: ImageVector,
+    hasInfo: Boolean = false,
+    infoExpanded: Boolean = false,
+    onToggleInfo: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
-        IconLabel(icon = icon, text = label)
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .then(
+                if (hasInfo && onToggleInfo != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (infoExpanded) cs.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
+                        .clickable(onClick = onToggleInfo)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                } else Modifier
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(13.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (infoExpanded) cs.primary else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (hasInfo) {
+                Icon(
+                    imageVector = if (infoExpanded) Icons.Default.Info else Icons.Outlined.Info,
+                    contentDescription = "Info zu $label",
+                    tint = if (infoExpanded) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,

@@ -96,12 +96,15 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
@@ -110,7 +113,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Schedule
@@ -140,6 +142,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -350,7 +353,6 @@ class MainActivity : ComponentActivity() {
                 var mapRwthPhysikEnabled by remember { mutableStateOf(KlimaStore.isMapRwthPhysikEnabled(this@MainActivity)) }
                 var mapDwdEnabled by remember { mutableStateOf(KlimaStore.isMapDwdEnabled(this@MainActivity)) }
                 var mapEdkaEnabled by remember { mutableStateOf(KlimaStore.isMapEdkaEnabled(this@MainActivity)) }
-                var mapRadarEnabled by remember { mutableStateOf(KlimaStore.isMapRadarEnabled(this@MainActivity)) }
                 var mapCommunityEnabled by remember { mutableStateOf(KlimaStore.isMapCommunityEnabled(this@MainActivity)) }
                 val enabledStationSources = buildSet {
                     if (mapKlimanetzEnabled) add(StationSourceFilter.KLIMANETZ)
@@ -404,9 +406,13 @@ class MainActivity : ComponentActivity() {
                 var dwdAlerts by remember { mutableStateOf<List<DwdAlert>>(emptyList()) }
                 var showDwdAlertsSheet by remember { mutableStateOf(false) }
                 var dwdHealth by remember { mutableStateOf<DwdHealthSummary?>(null) }
-                var radarFrames by remember { mutableStateOf<List<RainRadarFrame>>(emptyList()) }
-                var radarFrameIndex by remember { mutableIntStateOf(0) }
-                var radarPlaying by remember { mutableStateOf(false) }
+                var timelineEnabled by remember { mutableStateOf(false) }
+                var timelineRange by remember { mutableStateOf(MapTimelineRange.HOURS_24) }
+                var timelineDataset24h by remember { mutableStateOf<MapTimelineDataset?>(null) }
+                var timelineDataset30d by remember { mutableStateOf<MapTimelineDataset?>(null) }
+                var timelineLoading by remember { mutableStateOf(false) }
+                var timelineIndex by remember { mutableIntStateOf(0) }
+                var timelinePlaying by remember { mutableStateOf(false) }
                 var rawCommunityStations by remember { mutableStateOf<List<CommunitySensorStation>>(emptyList()) }
                 var selectedCommunityStation by remember { mutableStateOf<CommunitySensorStation?>(null) }
                 var ignoreVersion by remember { mutableIntStateOf(0) }
@@ -516,7 +522,11 @@ class MainActivity : ComponentActivity() {
                                 selectedStation = selectedStation?.let { current ->
                                     fetched.find { it.name == current.name } ?: current
                                 }
-                                if (manual) KlimaApi.invalidateHistoryCache()
+                                if (manual) {
+                                    KlimaApi.invalidateHistoryCache()
+                                    timelineDataset24h = null
+                                    timelineDataset30d = null
+                                }
                                 withContext(Dispatchers.IO) {
                                     KlimaStore.saveAllStations(this@MainActivity, fetched)
                                 }
@@ -545,42 +555,48 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            launch {
-                                val rwth = RwthPhysikApi.getCurrentStation(forceRefresh = manual)
-                                if (rwth != null) {
-                                    rawRwthPhysikStation = rwth
-                                    selectedRwthPhysikStation = selectedRwthPhysikStation?.let { rwth }
-                                    withContext(Dispatchers.IO) {
-                                        KlimaStore.saveRwthPhysikStation(this@MainActivity, rwth)
-                                    }
-                                    if (rwth.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                        SensorWidget.syncAndUpdateAll(this@MainActivity)
-                                    }
-                                }
-                            }
-                            launch {
-                                val dwd = DwdOrsbachApi.getCurrentStation(forceRefresh = manual)
-                                if (dwd != null) {
-                                    rawDwdOrsbachStation = dwd
-                                    selectedDwdOrsbachStation = selectedDwdOrsbachStation?.let { dwd }
-                                    withContext(Dispatchers.IO) {
-                                        KlimaStore.saveDwdOrsbachStation(this@MainActivity, dwd)
-                                    }
-                                    if (dwd.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                        SensorWidget.syncAndUpdateAll(this@MainActivity)
+                            if (!StationIgnores.isSourceRemoved("RWTH")) {
+                                launch {
+                                    val rwth = RwthPhysikApi.getCurrentStation(forceRefresh = manual)
+                                    if (rwth != null) {
+                                        rawRwthPhysikStation = rwth
+                                        selectedRwthPhysikStation = selectedRwthPhysikStation?.let { rwth }
+                                        withContext(Dispatchers.IO) {
+                                            KlimaStore.saveRwthPhysikStation(this@MainActivity, rwth)
+                                        }
+                                        if (rwth.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                            SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                        }
                                     }
                                 }
                             }
-                            launch {
-                                val edka = EdkaApi.getCurrentStation(forceRefresh = manual)
-                                if (edka != null) {
-                                    rawEdkaStation = edka
-                                    selectedEdkaStation = selectedEdkaStation?.let { edka }
-                                    withContext(Dispatchers.IO) {
-                                        KlimaStore.saveEdkaStation(this@MainActivity, edka)
+                            if (!StationIgnores.isSourceRemoved("DWD")) {
+                                launch {
+                                    val dwd = DwdOrsbachApi.getCurrentStation(forceRefresh = manual)
+                                    if (dwd != null) {
+                                        rawDwdOrsbachStation = dwd
+                                        selectedDwdOrsbachStation = selectedDwdOrsbachStation?.let { dwd }
+                                        withContext(Dispatchers.IO) {
+                                            KlimaStore.saveDwdOrsbachStation(this@MainActivity, dwd)
+                                        }
+                                        if (dwd.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                            SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                        }
                                     }
-                                    if (edka.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                        SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                }
+                            }
+                            if (!StationIgnores.isSourceRemoved("EDKA")) {
+                                launch {
+                                    val edka = EdkaApi.getCurrentStation(forceRefresh = manual)
+                                    if (edka != null) {
+                                        rawEdkaStation = edka
+                                        selectedEdkaStation = selectedEdkaStation?.let { edka }
+                                        withContext(Dispatchers.IO) {
+                                            KlimaStore.saveEdkaStation(this@MainActivity, edka)
+                                        }
+                                        if (edka.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                            SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                        }
                                     }
                                 }
                             }
@@ -590,38 +606,31 @@ class MainActivity : ComponentActivity() {
                             launch {
                                 DwdHealthApi.getHealthSummary(forceRefresh = manual)?.let { dwdHealth = it }
                             }
-                            RwthKlimageoStationId.entries.forEach { stationId ->
-                                launch {
-                                    val fetchedGeo = RwthKlimageoApi.getStation(stationId, forceRefresh = manual)
-                                    if (fetchedGeo.hasAnyReading) {
-                                        rawRwthKlimageoStations = rawRwthKlimageoStations.map {
-                                            if (it.stationId == stationId) fetchedGeo else it
-                                        }
-                                        selectedRwthKlimageoStation = selectedRwthKlimageoStation?.let { cur ->
-                                            if (cur.stationId == stationId) fetchedGeo else cur
-                                        }
-                                        withContext(Dispatchers.IO) {
-                                            KlimaStore.saveRwthKlimageoStation(this@MainActivity, fetchedGeo)
-                                        }
-                                        if (fetchedGeo.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                            SensorWidget.syncAndUpdateAll(this@MainActivity)
+                            if (!StationIgnores.isSourceRemoved("RWTH")) {
+                                RwthKlimageoStationId.entries.forEach { stationId ->
+                                    launch {
+                                        val fetchedGeo = RwthKlimageoApi.getStation(stationId, forceRefresh = manual)
+                                        if (fetchedGeo.hasAnyReading) {
+                                            rawRwthKlimageoStations = rawRwthKlimageoStations.map {
+                                                if (it.stationId == stationId) fetchedGeo else it
+                                            }
+                                            selectedRwthKlimageoStation = selectedRwthKlimageoStation?.let { cur ->
+                                                if (cur.stationId == stationId) fetchedGeo else cur
+                                            }
+                                            withContext(Dispatchers.IO) {
+                                                KlimaStore.saveRwthKlimageoStation(this@MainActivity, fetchedGeo)
+                                            }
+                                            if (fetchedGeo.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                                SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                            }
                                         }
                                     }
                                 }
                             }
-                            if (mapCommunityEnabled || communityStations.isNotEmpty()) {
+                            if (!StationIgnores.isSourceRemoved("COMMUNITY") && (mapCommunityEnabled || communityStations.isNotEmpty())) {
                                 launch {
                                     val sc = SensorCommunityApi.getAachenStations(forceRefresh = manual)
                                     if (sc.isNotEmpty()) rawCommunityStations = sc
-                                }
-                            }
-                            if (mapRadarEnabled) {
-                                launch {
-                                    val frames = RainRadarApi.getRadarFrames(forceRefresh = manual)
-                                    if (frames.isNotEmpty()) {
-                                        radarFrames = frames
-                                        radarFrameIndex = frames.lastIndex
-                                    }
                                 }
                             }
                         } catch (e: Exception) {
@@ -658,39 +667,45 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    launch {
-                        val rwth = RwthPhysikApi.getCurrentStation()
-                        if (rwth != null) {
-                            rawRwthPhysikStation = rwth
-                            withContext(Dispatchers.IO) {
-                                KlimaStore.saveRwthPhysikStation(this@MainActivity, rwth)
-                            }
-                            if (rwth.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                SensorWidget.syncAndUpdateAll(this@MainActivity)
-                            }
-                        }
-                    }
-                    launch {
-                        val dwd = DwdOrsbachApi.getCurrentStation()
-                        if (dwd != null) {
-                            rawDwdOrsbachStation = dwd
-                            withContext(Dispatchers.IO) {
-                                KlimaStore.saveDwdOrsbachStation(this@MainActivity, dwd)
-                            }
-                            if (dwd.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                SensorWidget.syncAndUpdateAll(this@MainActivity)
+                    if (!StationIgnores.isSourceRemoved("RWTH")) {
+                        launch {
+                            val rwth = RwthPhysikApi.getCurrentStation()
+                            if (rwth != null) {
+                                rawRwthPhysikStation = rwth
+                                withContext(Dispatchers.IO) {
+                                    KlimaStore.saveRwthPhysikStation(this@MainActivity, rwth)
+                                }
+                                if (rwth.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                    SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                }
                             }
                         }
                     }
-                    launch {
-                        val edka = EdkaApi.getCurrentStation()
-                        if (edka != null) {
-                            rawEdkaStation = edka
-                            withContext(Dispatchers.IO) {
-                                KlimaStore.saveEdkaStation(this@MainActivity, edka)
+                    if (!StationIgnores.isSourceRemoved("DWD")) {
+                        launch {
+                            val dwd = DwdOrsbachApi.getCurrentStation()
+                            if (dwd != null) {
+                                rawDwdOrsbachStation = dwd
+                                withContext(Dispatchers.IO) {
+                                    KlimaStore.saveDwdOrsbachStation(this@MainActivity, dwd)
+                                }
+                                if (dwd.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                    SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                }
                             }
-                            if (edka.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                SensorWidget.syncAndUpdateAll(this@MainActivity)
+                        }
+                    }
+                    if (!StationIgnores.isSourceRemoved("EDKA")) {
+                        launch {
+                            val edka = EdkaApi.getCurrentStation()
+                            if (edka != null) {
+                                rawEdkaStation = edka
+                                withContext(Dispatchers.IO) {
+                                    KlimaStore.saveEdkaStation(this@MainActivity, edka)
+                                }
+                                if (edka.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                    SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                }
                             }
                         }
                     }
@@ -700,51 +715,114 @@ class MainActivity : ComponentActivity() {
                     launch {
                         DwdHealthApi.getHealthSummary()?.let { dwdHealth = it }
                     }
-                    RwthKlimageoStationId.entries.forEach { stationId ->
-                        launch {
-                            val fetchedGeo = RwthKlimageoApi.getStation(stationId)
-                            if (fetchedGeo.hasAnyReading) {
-                                rawRwthKlimageoStations = rawRwthKlimageoStations.map {
-                                    if (it.stationId == stationId) fetchedGeo else it
-                                }
-                                withContext(Dispatchers.IO) {
-                                    KlimaStore.saveRwthKlimageoStation(this@MainActivity, fetchedGeo)
-                                }
-                                if (fetchedGeo.name in KlimaStore.pinnedStations(this@MainActivity)) {
-                                    SensorWidget.syncAndUpdateAll(this@MainActivity)
+                    if (!StationIgnores.isSourceRemoved("RWTH")) {
+                        RwthKlimageoStationId.entries.forEach { stationId ->
+                            launch {
+                                val fetchedGeo = RwthKlimageoApi.getStation(stationId)
+                                if (fetchedGeo.hasAnyReading) {
+                                    rawRwthKlimageoStations = rawRwthKlimageoStations.map {
+                                        if (it.stationId == stationId) fetchedGeo else it
+                                    }
+                                    withContext(Dispatchers.IO) {
+                                        KlimaStore.saveRwthKlimageoStation(this@MainActivity, fetchedGeo)
+                                    }
+                                    if (fetchedGeo.name in KlimaStore.pinnedStations(this@MainActivity)) {
+                                        SensorWidget.syncAndUpdateAll(this@MainActivity)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Lazy-load Sensor.Community when toggled on or Station List opened
-                LaunchedEffect(mapCommunityEnabled, showStationList) {
-                    if ((mapCommunityEnabled || showStationList) && communityStations.isEmpty()) {
+                // Lazy-load Sensor.Community when enabled and not removed
+                LaunchedEffect(mapCommunityEnabled, showStationList, ignoreVersion) {
+                    if (!StationIgnores.isSourceRemoved("COMMUNITY") && (mapCommunityEnabled || showStationList) && rawCommunityStations.isEmpty()) {
                         val sc = SensorCommunityApi.getAachenStations()
                         if (sc.isNotEmpty()) rawCommunityStations = sc
                     }
                 }
 
-                // Lazy-load RainViewer radar frames when radar layer is enabled
-                LaunchedEffect(mapRadarEnabled) {
-                    if (mapRadarEnabled) {
-                        val frames = RainRadarApi.getRadarFrames()
-                        if (frames.isNotEmpty()) {
-                            radarFrames = frames
-                            radarFrameIndex = frames.lastIndex
+                // Lazy-load RWTH / EDKA if user activates them later in Settings
+                LaunchedEffect(ignoreVersion) {
+                    if (!StationIgnores.isSourceRemoved("RWTH")) {
+                        if (rawRwthPhysikStation == null) {
+                            launch {
+                                RwthPhysikApi.getCurrentStation()?.let { rwth ->
+                                    rawRwthPhysikStation = rwth
+                                    withContext(Dispatchers.IO) { KlimaStore.saveRwthPhysikStation(this@MainActivity, rwth) }
+                                }
+                            }
                         }
-                    } else {
-                        radarPlaying = false
+                        if (rawRwthKlimageoStations.none { it.hasAnyReading }) {
+                            RwthKlimageoStationId.entries.forEach { stationId ->
+                                launch {
+                                    val fetchedGeo = RwthKlimageoApi.getStation(stationId)
+                                    if (fetchedGeo.hasAnyReading) {
+                                        rawRwthKlimageoStations = rawRwthKlimageoStations.map {
+                                            if (it.stationId == stationId) fetchedGeo else it
+                                        }
+                                        withContext(Dispatchers.IO) { KlimaStore.saveRwthKlimageoStation(this@MainActivity, fetchedGeo) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!StationIgnores.isSourceRemoved("EDKA") && rawEdkaStation == null) {
+                        launch {
+                            EdkaApi.getCurrentStation()?.let { edka ->
+                                rawEdkaStation = edka
+                                withContext(Dispatchers.IO) { KlimaStore.saveEdkaStation(this@MainActivity, edka) }
+                            }
+                        }
                     }
                 }
 
-                // Radar playback animation loop
-                LaunchedEffect(mapRadarEnabled, radarPlaying, radarFrames) {
-                    if (mapRadarEnabled && radarPlaying && radarFrames.size > 1) {
-                        while (true) {
-                            delay(900L)
-                            radarFrameIndex = (radarFrameIndex + 1) % radarFrames.size
+                // Lazy-load historical timeline dataset (24h or 30 days) when timeline is enabled
+                LaunchedEffect(timelineEnabled, timelineRange, ignoreVersion) {
+                    if (!timelineEnabled) {
+                        timelinePlaying = false
+                        return@LaunchedEffect
+                    }
+                    val existing = if (timelineRange == MapTimelineRange.DAYS_30) timelineDataset30d else timelineDataset24h
+                    if (existing != null && existing.timestamps.isNotEmpty()) {
+                        timelineIndex = existing.timestamps.size
+                        return@LaunchedEffect
+                    }
+                    timelineLoading = true
+                    try {
+                        val ds = MapTimelineRepository.loadDataset(
+                            range = timelineRange,
+                            nrwStations = airQualityStations,
+                            includeKlimanetz = !StationIgnores.isSourceRemoved("KLIMANETZ"),
+                            includeNrw = !StationIgnores.isSourceRemoved("NRW"),
+                            includeDwd = !StationIgnores.isSourceRemoved("DWD"),
+                            includeRwth = !StationIgnores.isSourceRemoved("RWTH")
+                        )
+                        if (timelineRange == MapTimelineRange.DAYS_30) {
+                            timelineDataset30d = ds
+                        } else {
+                            timelineDataset24h = ds
+                        }
+                        timelineIndex = ds.timestamps.size
+                    } finally {
+                        timelineLoading = false
+                    }
+                }
+
+                // Timeline playback animation loop
+                LaunchedEffect(timelineEnabled, timelinePlaying, timelineRange, timelineDataset24h, timelineDataset30d) {
+                    val ds = if (timelineRange == MapTimelineRange.DAYS_30) timelineDataset30d else timelineDataset24h
+                    val totalSteps = ds?.timestamps?.size ?: 0
+                    if (timelineEnabled && timelinePlaying && totalSteps > 0) {
+                        if (timelineIndex >= totalSteps) timelineIndex = 0
+                        while (timelinePlaying) {
+                            delay(700L)
+                            if (timelineIndex < totalSteps) {
+                                timelineIndex++
+                            } else {
+                                timelinePlaying = false
+                            }
                         }
                     }
                 }
@@ -1077,7 +1155,49 @@ class MainActivity : ComponentActivity() {
                 val mapButtonContainer = MaterialTheme.colorScheme.surfaceContainerHigh
                 val mapButtonContent = MaterialTheme.colorScheme.onSurface
 
-                val mapMetricStats = remember(
+                val activeTimelineDataset = if (timelineRange == MapTimelineRange.DAYS_30) timelineDataset30d else timelineDataset24h
+                val timelineTimestamps = activeTimelineDataset?.timestamps.orEmpty()
+                val isTimelineLive = !timelineEnabled || timelineTimestamps.isEmpty() || timelineIndex >= timelineTimestamps.size
+                val activeTimelineTargetMs = if (isTimelineLive) null else timelineTimestamps.getOrNull(timelineIndex)
+                val timelineHeaderLabel = activeTimelineTargetMs?.let {
+                    MapTimelineRepository.formatShortHeaderLabel(it, timelineRange == MapTimelineRange.DAYS_30)
+                }
+
+                val mapDisplayStations = remember(stations, activeTimelineDataset, activeTimelineTargetMs) {
+                    val targetMs = activeTimelineTargetMs ?: return@remember stations
+                    val ds = activeTimelineDataset ?: return@remember stations
+                    stations.map { s ->
+                        val entry = MapTimelineRepository.findEntryNear(ds.klimanetzByStation[s.name], targetMs, ds.is30Days)
+                        MapTimelineRepository.projectSensor(s, entry).maskedForIgnores() ?: MapTimelineRepository.projectSensor(s, null)
+                    }
+                }
+                val mapDisplayAirQualityStations = remember(airQualityStations, activeTimelineDataset, activeTimelineTargetMs) {
+                    val targetMs = activeTimelineTargetMs ?: return@remember airQualityStations
+                    val ds = activeTimelineDataset ?: return@remember airQualityStations
+                    airQualityStations.filter { !it.isPassiveSampler }.map { aq ->
+                        val entry = MapTimelineRepository.findEntryNear(ds.nrwByKey[aq.key], targetMs, ds.is30Days)
+                        MapTimelineRepository.projectNrwStation(aq, entry, targetMs)
+                    }
+                }
+                val mapDisplayDwdOrsbachStation = remember(dwdOrsbachStation, activeTimelineDataset, activeTimelineTargetMs) {
+                    val dwd = dwdOrsbachStation ?: return@remember null
+                    val targetMs = activeTimelineTargetMs ?: return@remember dwd
+                    val ds = activeTimelineDataset ?: return@remember dwd
+                    val entry = MapTimelineRepository.findEntryNear(ds.dwdEntries, targetMs, ds.is30Days)
+                    MapTimelineRepository.projectDwdStation(dwd, entry)
+                }
+                val mapDisplayRwthPhysikStation = remember(rwthPhysikStation, activeTimelineDataset, activeTimelineTargetMs) {
+                    val rwth = rwthPhysikStation ?: return@remember null
+                    val targetMs = activeTimelineTargetMs ?: return@remember rwth
+                    val ds = activeTimelineDataset ?: return@remember rwth
+                    val entry = MapTimelineRepository.findEntryNear(ds.rwthEntries, targetMs, ds.is30Days)
+                    MapTimelineRepository.projectRwthStation(rwth, entry)
+                }
+                val mapDisplayRwthKlimageoStations = if (activeTimelineTargetMs == null) rwthKlimageoStations else emptyList()
+                val mapDisplayEdkaStation = if (activeTimelineTargetMs == null) edkaStation else null
+                val mapDisplayCommunityStations = if (activeTimelineTargetMs == null) communityStations else emptyList()
+
+                val availableMapMetrics = remember(
                     stations,
                     airQualityStations,
                     rwthPhysikStation,
@@ -1087,6 +1207,77 @@ class MainActivity : ComponentActivity() {
                     communityStations,
                     mapKlimanetzEnabled,
                     mapAirQualityEnabled,
+                    mapPassiveNo2Enabled,
+                    mapRwthPhysikEnabled,
+                    mapDwdEnabled,
+                    mapEdkaEnabled,
+                    mapCommunityEnabled,
+                    ignoreVersion
+                ) {
+                    val klimanetzBaseMetrics = setOf(
+                        MapMetric.TEMPERATURE,
+                        MapMetric.WIND,
+                        MapMetric.GUST,
+                        MapMetric.HUMIDITY,
+                        MapMetric.SOLAR,
+                        MapMetric.PRESSURE
+                    )
+                    val activeSensors = buildList {
+                        if (mapKlimanetzEnabled) addAll(stations)
+                        if (mapAirQualityEnabled) {
+                            addAll(airQualityStations.filter { !it.isPassiveSampler }.map { it.toClimateSensor() })
+                        }
+                        if (mapDwdEnabled) dwdOrsbachStation?.let { add(it.toClimateSensor()) }
+                        if (mapRwthPhysikEnabled) {
+                            rwthPhysikStation?.let { add(it.toClimateSensor()) }
+                            rwthKlimageoStations.filter { it.hasAnyReading }.forEach { add(it.toClimateSensor()) }
+                        }
+                        if (mapEdkaEnabled) edkaStation?.let { add(it.toClimateSensor()) }
+                        if (mapCommunityEnabled) addAll(communityStations.map { it.toClimateSensor() })
+                    }
+                    val hasPassiveNo2 = mapPassiveNo2Enabled &&
+                        airQualityStations.any { it.isPassiveSampler && it.latestReadings[LanuvMetricType.NO2]?.rawValue != null }
+
+                    val extraSupported = linkedSetOf<MapMetric>()
+                    if (activeSensors.isNotEmpty() || hasPassiveNo2) {
+                        MapMetric.entries.forEach { m ->
+                            if ((m == MapMetric.NO2 && hasPassiveNo2) || activeSensors.any { m.extractValue(it) != null }) {
+                                extraSupported.add(m)
+                            }
+                        }
+                    } else {
+                        if (!StationIgnores.isSourceRemoved("NRW") && (mapAirQualityEnabled || mapPassiveNo2Enabled)) {
+                            extraSupported += listOf(MapMetric.PM10, MapMetric.NO2, MapMetric.RAIN)
+                        }
+                        if (!StationIgnores.isSourceRemoved("DWD") && mapDwdEnabled) {
+                            extraSupported += listOf(MapMetric.RAIN)
+                        }
+                        if (!StationIgnores.isSourceRemoved("RWTH") && mapRwthPhysikEnabled) {
+                            extraSupported += listOf(MapMetric.RAIN)
+                        }
+                        if (!StationIgnores.isSourceRemoved("COMMUNITY") && mapCommunityEnabled) {
+                            extraSupported += listOf(MapMetric.PM10, MapMetric.PM25)
+                        }
+                    }
+                    MapMetric.entries.filter { it in klimanetzBaseMetrics || it in extraSupported }
+                }
+
+                LaunchedEffect(availableMapMetrics, mapMetric) {
+                    if (availableMapMetrics.isNotEmpty() && mapMetric !in availableMapMetrics) {
+                        mapMetric = availableMapMetrics.first()
+                    }
+                }
+
+                val mapMetricStats = remember(
+                    mapDisplayStations,
+                    mapDisplayAirQualityStations,
+                    mapDisplayRwthPhysikStation,
+                    mapDisplayRwthKlimageoStations,
+                    mapDisplayDwdOrsbachStation,
+                    mapDisplayEdkaStation,
+                    mapDisplayCommunityStations,
+                    mapKlimanetzEnabled,
+                    mapAirQualityEnabled,
                     mapRwthPhysikEnabled,
                     mapDwdEnabled,
                     mapEdkaEnabled,
@@ -1094,19 +1285,19 @@ class MainActivity : ComponentActivity() {
                     mapMetric
                 ) {
                     val combined = buildList {
-                        if (mapKlimanetzEnabled) addAll(stations)
+                        if (mapKlimanetzEnabled) addAll(mapDisplayStations)
                         if (mapAirQualityEnabled) {
-                            addAll(airQualityStations.filter { it.hasClimateData || !it.isPassiveSampler }.map { it.toClimateSensor() })
+                            addAll(mapDisplayAirQualityStations.filter { it.hasClimateData || !it.isPassiveSampler }.map { it.toClimateSensor() })
                         }
                         if (mapRwthPhysikEnabled) {
-                            rwthPhysikStation?.let { add(it.toClimateSensor()) }
-                            rwthKlimageoStations.filter { it.hasAnyReading }.forEach { add(it.toClimateSensor()) }
+                            mapDisplayRwthPhysikStation?.let { add(it.toClimateSensor()) }
+                            mapDisplayRwthKlimageoStations.filter { it.hasAnyReading }.forEach { add(it.toClimateSensor()) }
                         }
-                        if (mapDwdEnabled) dwdOrsbachStation?.let { add(it.toClimateSensor()) }
-                        if (mapEdkaEnabled) edkaStation?.let { add(it.toClimateSensor()) }
-                        if (mapCommunityEnabled) addAll(communityStations.map { it.toClimateSensor() })
+                        if (mapDwdEnabled) mapDisplayDwdOrsbachStation?.let { add(it.toClimateSensor()) }
+                        if (mapEdkaEnabled) mapDisplayEdkaStation?.let { add(it.toClimateSensor()) }
+                        if (mapCommunityEnabled) addAll(mapDisplayCommunityStations.map { it.toClimateSensor() })
                     }
-                    computeMapMetricStats(combined, mapMetric) ?: computeMapMetricStats(stations, mapMetric)
+                    computeMapMetricStats(combined, mapMetric) ?: computeMapMetricStats(mapDisplayStations, mapMetric)
                 }
 
                 Scaffold(
@@ -1115,31 +1306,29 @@ class MainActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize()) {
                         OsmMapView(
                             initialCenter = initialMapCenter,
-                            stations = stations,
+                            stations = mapDisplayStations,
                             mapMetric = mapMetric,
                             useRelativeScale = mapRelativeScale,
                             showKlimanetzOverlay = mapKlimanetzEnabled,
-                            showLocationMarkersOverlay = mapLocationMarkersEnabled,
+                            showGlobalManualPin = overviewManualPin,
                             isEditingLocation = isEditingLocation,
                             missingMetricDisplayMode = missingMetricDisplayMode,
                             showGradientOverlay = mapGradientOverlay,
                             showTreeOverlay = mapTreeOverlay,
                             showDistrictOverlay = mapDistrictOverlay,
                             districts = aachenDistricts,
-                            airQualityStations = airQualityStations,
-                            rwthPhysikStation = rwthPhysikStation,
-                            rwthKlimageoStations = rwthKlimageoStations,
-                            dwdOrsbachStation = dwdOrsbachStation,
-                            edkaStation = edkaStation,
-                            communityStations = communityStations,
-                            activeRadarFrame = if (mapRadarEnabled) radarFrames.getOrNull(radarFrameIndex) else null,
+                            airQualityStations = mapDisplayAirQualityStations,
+                            rwthPhysikStation = mapDisplayRwthPhysikStation,
+                            rwthKlimageoStations = mapDisplayRwthKlimageoStations,
+                            dwdOrsbachStation = mapDisplayDwdOrsbachStation,
+                            edkaStation = mapDisplayEdkaStation,
+                            communityStations = mapDisplayCommunityStations,
                             pinnedStationNames = pinnedStationNames,
                             showAirQualityOverlay = mapAirQualityEnabled,
                             showPassiveNo2Overlay = mapPassiveNo2Enabled,
                             showRwthPhysikOverlay = mapRwthPhysikEnabled,
                             showDwdOverlay = mapDwdEnabled,
                             showEdkaOverlay = mapEdkaEnabled,
-                            showRadarOverlay = mapRadarEnabled,
                             showCommunityOverlay = mapCommunityEnabled,
                             darkMapEnabled = darkMapEnabled,
                             mapBaseLayer = mapBaseLayer,
@@ -1162,20 +1351,20 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onStationClick = { s ->
-                                selectedStation = s
+                                selectedStation = stations.find { it.name == s.name } ?: s
                                 showBottomSheet = true
                             },
                             onAirQualityStationClick = { aq ->
-                                selectedAirQualityStation = aq
+                                selectedAirQualityStation = airQualityStations.find { it.key == aq.key } ?: aq
                             },
                             onRwthPhysikStationClick = { rwth ->
-                                selectedRwthPhysikStation = rwth
+                                selectedRwthPhysikStation = rwthPhysikStation ?: rwth
                             },
                             onRwthKlimageoClick = { geo ->
                                 selectedRwthKlimageoStation = geo
                             },
                             onDwdOrsbachClick = { dwd ->
-                                selectedDwdOrsbachStation = dwd
+                                selectedDwdOrsbachStation = dwdOrsbachStation ?: dwd
                             },
                             onEdkaClick = { edka ->
                                 selectedEdkaStation = edka
@@ -1193,26 +1382,39 @@ class MainActivity : ComponentActivity() {
 
                         // Bottom controls (hidden cleanly behind header-integrated panels when active)
                         if (!isEditingLocation) {
-                            // Floating RainViewer Radar playback bar above bottom cockpit when radar layer is active
-                            if (mapRadarEnabled && radarFrames.isNotEmpty() && !showOverviewSheet && !showStationList) {
-                                RainRadarControlBar(
-                                    frames = radarFrames,
-                                    currentIndex = radarFrameIndex,
-                                    isPlaying = radarPlaying,
-                                    onTogglePlay = { radarPlaying = !radarPlaying },
+                            // Floating Historical Timeline bar above bottom cockpit when timeline is active
+                            if (timelineEnabled && !showOverviewSheet && !showStationList) {
+                                MapTimelineControlBar(
+                                    range = timelineRange,
+                                    timestamps = timelineTimestamps,
+                                    selectedIndex = timelineIndex,
+                                    isLive = isTimelineLive,
+                                    isLoading = timelineLoading,
+                                    isPlaying = timelinePlaying,
+                                    onSelectRange = { newRange ->
+                                        timelinePlaying = false
+                                        timelineRange = newRange
+                                    },
                                     onSelectIndex = { idx ->
-                                        radarPlaying = false
-                                        radarFrameIndex = idx
+                                        timelinePlaying = false
+                                        timelineIndex = idx
+                                    },
+                                    onTogglePlay = {
+                                        if (!timelinePlaying && timelineIndex >= timelineTimestamps.size) {
+                                            timelineIndex = 0
+                                        }
+                                        timelinePlaying = !timelinePlaying
                                     },
                                     onClose = {
-                                        radarPlaying = false
-                                        mapRadarEnabled = false
-                                        KlimaStore.setMapRadarEnabled(this@MainActivity, false)
+                                        timelinePlaying = false
+                                        timelineEnabled = false
                                     },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()
-                                        .padding(bottom = 80.dp)
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 80.dp)
+                                        .widthIn(max = 460.dp)
+                                        .fillMaxWidth()
                                 )
                             }
 
@@ -1282,12 +1484,79 @@ class MainActivity : ComponentActivity() {
                         // Bottom-center: Flush 56dp Material 3 Expressive Live-Cockpit dock between left & right FABs
                         if (!isEditingLocation && !showOverviewSheet && !showStationList) {
                             val activeRefPoint = if (overviewManualPin) manualLocation else (gpsLocation ?: manualLocation)
+                            val cockpitClimatePool = remember(mapDisplayStations, mapKlimanetzEnabled, showSettings, isTimelineLive) {
+                                if (!mapKlimanetzEnabled) {
+                                    emptyList()
+                                } else if (!isTimelineLive) {
+                                    mapDisplayStations
+                                } else {
+                                    val now = System.currentTimeMillis()
+                                    if (KlimaStore.isExcludeStaleSensors(this@MainActivity)) {
+                                        mapDisplayStations.filter { !it.isStale(now) }.ifEmpty { mapDisplayStations }
+                                    } else mapDisplayStations
+                                }
+                            }
+                            val cockpitExtraSensors = remember(
+                                mapDisplayAirQualityStations,
+                                mapDisplayDwdOrsbachStation,
+                                mapDisplayRwthPhysikStation,
+                                mapDisplayRwthKlimageoStations,
+                                mapDisplayEdkaStation,
+                                mapDisplayCommunityStations,
+                                mapAirQualityEnabled,
+                                mapPassiveNo2Enabled,
+                                mapDwdEnabled,
+                                mapRwthPhysikEnabled,
+                                mapEdkaEnabled,
+                                mapCommunityEnabled
+                            ) {
+                                buildList {
+                                    if (mapAirQualityEnabled) {
+                                        addAll(mapDisplayAirQualityStations.filter { !it.isPassiveSampler }.map { it.toClimateSensor() })
+                                    }
+                                    if (mapPassiveNo2Enabled) {
+                                        mapDisplayAirQualityStations
+                                            .filter { it.isPassiveSampler && it.latestReadings[LanuvMetricType.NO2]?.rawValue != null }
+                                            .forEach { aq ->
+                                                add(
+                                                    Sensor(
+                                                        name = aq.name,
+                                                        distanceKm = 0.0,
+                                                        lat = aq.lat,
+                                                        lon = aq.lon,
+                                                        temperature = null,
+                                                        tempMin = null,
+                                                        tempMax = null,
+                                                        humidity = null,
+                                                        pressure = null,
+                                                        windSpeed = null,
+                                                        gust = null,
+                                                        windDir = "",
+                                                        solarRadiation = null,
+                                                        no2 = aq.latestReadings[LanuvMetricType.NO2]?.rawValue
+                                                    )
+                                                )
+                                            }
+                                    }
+                                    if (mapDwdEnabled) mapDisplayDwdOrsbachStation?.let { add(it.toClimateSensor()) }
+                                    if (mapRwthPhysikEnabled) {
+                                        mapDisplayRwthPhysikStation?.let { add(it.toClimateSensor()) }
+                                        mapDisplayRwthKlimageoStations.filter { it.hasAnyReading }.forEach { add(it.toClimateSensor()) }
+                                    }
+                                    if (mapEdkaEnabled) mapDisplayEdkaStation?.let { add(it.toClimateSensor()) }
+                                    if (mapCommunityEnabled) addAll(mapDisplayCommunityStations.map { it.toClimateSensor() })
+                                }
+                            }
                             MapBottomLiveCockpit(
-                                stations = activeStationPool,
+                                stations = cockpitClimatePool,
+                                extraStationsForMetric = cockpitExtraSensors,
+                                selectedMetric = mapMetric,
+                                useRelativeScale = mapRelativeScale,
+                                metricStats = mapMetricStats,
                                 stationCount = overviewStationCount,
                                 trends = stationTrends,
                                 hasGps = !overviewManualPin,
-                                airQualityStations = airQualityStations,
+                                airQualityStations = if (mapAirQualityEnabled) mapDisplayAirQualityStations else emptyList(),
                                 referenceLocation = activeRefPoint,
                                 lastRefreshMs = lastRefreshMs,
                                 isRefreshing = isRefreshingStations,
@@ -1312,14 +1581,13 @@ class MainActivity : ComponentActivity() {
                         // Compact map attribution tucked cleanly into the 16.dp bottom strip
                         val bottomAttribution = buildString {
                             append(mapBaseLayer.attributionText)
-                            if (mapKlimanetzEnabled && stations.isNotEmpty()) append(" · Klimanetz AC")
-                            if (mapRadarEnabled) append(" · RainViewer")
+                            if (!StationIgnores.isSourceRemoved("KLIMANETZ") && mapKlimanetzEnabled && mapDisplayStations.isNotEmpty()) append(" · Klimanetz AC")
                             if (mapTreeOverlay) append(" · Baumkataster AC")
-                            if ((mapAirQualityEnabled || mapPassiveNo2Enabled) && airQualityStations.isNotEmpty()) append(" · LANUK NRW")
-                            if (mapRwthPhysikEnabled) append(" · RWTH")
-                            if (mapDwdEnabled && dwdOrsbachStation != null) append(" · DWD")
-                            if (mapEdkaEnabled && edkaStation != null) append(" · EDKA")
-                            if (mapCommunityEnabled && communityStations.isNotEmpty()) append(" · Sensor.Community")
+                            if (!StationIgnores.isSourceRemoved("NRW") && (mapAirQualityEnabled || mapPassiveNo2Enabled) && mapDisplayAirQualityStations.isNotEmpty()) append(" · LANUK NRW")
+                            if (!StationIgnores.isSourceRemoved("DWD") && mapDwdEnabled && mapDisplayDwdOrsbachStation != null) append(" · DWD")
+                            if (!StationIgnores.isSourceRemoved("RWTH") && mapRwthPhysikEnabled && (mapDisplayRwthPhysikStation != null || mapDisplayRwthKlimageoStations.isNotEmpty())) append(" · RWTH")
+                            if (!StationIgnores.isSourceRemoved("EDKA") && mapEdkaEnabled && mapDisplayEdkaStation != null) append(" · EDKA")
+                            if (!StationIgnores.isSourceRemoved("COMMUNITY") && mapCommunityEnabled && mapDisplayCommunityStations.isNotEmpty()) append(" · Sensor.Community")
                         }
                         if (!showOverviewSheet && !showStationList) {
                             Box(
@@ -1687,12 +1955,12 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 CompactMapHeader(
                                     mapMetric = mapMetric,
+                                    availableMetrics = availableMapMetrics,
                                     mapBaseLayer = mapBaseLayer,
                                     mapThemeMode = mapThemeMode,
                                     stats = mapMetricStats,
                                     useRelativeScale = mapRelativeScale,
                                     showKlimanetzOverlay = mapKlimanetzEnabled,
-                                    showLocationMarkersOverlay = mapLocationMarkersEnabled,
                                     showGradientOverlay = mapGradientOverlay,
                                     showTreeOverlay = mapTreeOverlay,
                                     showDistrictOverlay = mapDistrictOverlay,
@@ -1701,8 +1969,8 @@ class MainActivity : ComponentActivity() {
                                     showRwthPhysikOverlay = mapRwthPhysikEnabled,
                                     showDwdOverlay = mapDwdEnabled,
                                     showEdkaOverlay = mapEdkaEnabled,
-                                    showRadarOverlay = mapRadarEnabled,
                                     showCommunityOverlay = mapCommunityEnabled,
+                                    showTimeline = timelineEnabled,
                                     showMapSwitch = showMapPickerCard,
                                     showLegend = showMapScaleCard,
                                     hasAvailableUpdate = availableUpdate != null,
@@ -1711,11 +1979,19 @@ class MainActivity : ComponentActivity() {
                                     onSelectMetric = { mapMetric = it },
                                     onToggleMapSwitch = {
                                         showMapPickerCard = !showMapPickerCard
-                                        if (showMapPickerCard) showMapScaleCard = false
+                                        if (showMapPickerCard) {
+                                            showMapScaleCard = false
+                                            showOverviewSheet = false
+                                            showStationList = false
+                                        }
                                     },
                                     onToggleLegend = {
                                         showMapScaleCard = !showMapScaleCard
-                                        if (showMapScaleCard) showMapPickerCard = false
+                                        if (showMapScaleCard) {
+                                            showMapPickerCard = false
+                                            showOverviewSheet = false
+                                            showStationList = false
+                                        }
                                     },
                                     onSelectBaseLayer = { layer ->
                                         mapBaseLayer = layer
@@ -1751,10 +2027,6 @@ class MainActivity : ComponentActivity() {
                                         mapKlimanetzEnabled = enabled
                                         KlimaStore.setMapKlimanetzEnabled(this@MainActivity, enabled)
                                     },
-                                    onToggleLocationMarkersOverlay = { enabled ->
-                                        mapLocationMarkersEnabled = enabled
-                                        KlimaStore.setMapLocationMarkersEnabled(this@MainActivity, enabled)
-                                    },
                                     onToggleTreeOverlay = { enabled ->
                                         mapTreeOverlay = enabled
                                         KlimaStore.setMapTreeOverlayEnabled(this@MainActivity, enabled)
@@ -1783,13 +2055,27 @@ class MainActivity : ComponentActivity() {
                                         mapEdkaEnabled = enabled
                                         KlimaStore.setMapEdkaEnabled(this@MainActivity, enabled)
                                     },
-                                    onToggleRadarOverlay = { enabled ->
-                                        mapRadarEnabled = enabled
-                                        KlimaStore.setMapRadarEnabled(this@MainActivity, enabled)
-                                    },
                                     onToggleCommunityOverlay = { enabled ->
                                         mapCommunityEnabled = enabled
                                         KlimaStore.setMapCommunityEnabled(this@MainActivity, enabled)
+                                    },
+                                    onToggleTimeline = { enabled ->
+                                        val panelsOpen = showOverviewSheet || showStationList
+                                        if (panelsOpen) {
+                                            showOverviewSheet = false
+                                            showStationList = false
+                                            showMapPickerCard = false
+                                            showMapScaleCard = false
+                                            timelineEnabled = true
+                                        } else {
+                                            timelineEnabled = enabled
+                                            if (enabled) {
+                                                showMapPickerCard = false
+                                                showMapScaleCard = false
+                                            } else {
+                                                timelinePlaying = false
+                                            }
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -2135,7 +2421,29 @@ class MainActivity : ComponentActivity() {
                             mapMarkerTextMode = KlimaStore.mapMarkerTextMode(this@MainActivity)
                             missingMetricDisplayMode = KlimaStore.missingMetricDisplayMode(this@MainActivity)
                             mapKlimanetzEnabled = KlimaStore.isMapKlimanetzEnabled(this@MainActivity)
+                            mapAirQualityEnabled = KlimaStore.isMapAirQualityEnabled(this@MainActivity)
+                            mapPassiveNo2Enabled = KlimaStore.isMapPassiveNo2Enabled(this@MainActivity)
+                            mapDwdEnabled = KlimaStore.isMapDwdEnabled(this@MainActivity)
+                            mapRwthPhysikEnabled = KlimaStore.isMapRwthPhysikEnabled(this@MainActivity)
+                            mapEdkaEnabled = KlimaStore.isMapEdkaEnabled(this@MainActivity)
+                            mapCommunityEnabled = KlimaStore.isMapCommunityEnabled(this@MainActivity)
+                            mapTreeOverlay = KlimaStore.isMapTreeOverlayEnabled(this@MainActivity)
+                            mapDistrictOverlay = KlimaStore.isMapDistrictOverlayEnabled(this@MainActivity)
                             mapLocationMarkersEnabled = KlimaStore.isMapLocationMarkersEnabled(this@MainActivity)
+                        },
+                        onSourcesChanged = {
+                            StationIgnores.refresh(this@MainActivity)
+                            mapKlimanetzEnabled = KlimaStore.isMapKlimanetzEnabled(this@MainActivity)
+                            mapAirQualityEnabled = KlimaStore.isMapAirQualityEnabled(this@MainActivity)
+                            mapPassiveNo2Enabled = KlimaStore.isMapPassiveNo2Enabled(this@MainActivity)
+                            mapDwdEnabled = KlimaStore.isMapDwdEnabled(this@MainActivity)
+                            mapRwthPhysikEnabled = KlimaStore.isMapRwthPhysikEnabled(this@MainActivity)
+                            mapEdkaEnabled = KlimaStore.isMapEdkaEnabled(this@MainActivity)
+                            mapCommunityEnabled = KlimaStore.isMapCommunityEnabled(this@MainActivity)
+                            timelineDataset24h = null
+                            timelineDataset30d = null
+                            ignoreVersion++
+                            scope.launch { SensorWidget.syncAndUpdateAll(this@MainActivity) }
                         }
                     )
                 }
@@ -2166,6 +2474,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         StationSheetWithIgnoreFooter(
                             stationName = selectedAirQualityStation!!.name,
+                            selectedMetric = mapMetric,
                             onIgnore = { name ->
                                 ignoreFocusName = name
                                 showIgnoreSheet = true
@@ -2205,6 +2514,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         StationSheetWithIgnoreFooter(
                             stationName = selectedRwthPhysikStation!!.name,
+                            selectedMetric = mapMetric,
                             onIgnore = { name ->
                                 ignoreFocusName = name
                                 showIgnoreSheet = true
@@ -2280,6 +2590,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         StationSheetWithIgnoreFooter(
                             stationName = selectedDwdOrsbachStation!!.name,
+                            selectedMetric = mapMetric,
                             onIgnore = { name ->
                                 ignoreFocusName = name
                                 showIgnoreSheet = true
@@ -2363,15 +2674,48 @@ class MainActivity : ComponentActivity() {
                         rawStations, rawAirQualityStations, rawRwthPhysikStation, rawRwthKlimageoStations,
                         rawDwdOrsbachStation, rawEdkaStation, rawCommunityStations, ignoreVersion
                     ) {
-                        buildList {
-                            rawStations.forEach { add(IgnoreCandidate(it.name, "Klimanetz")) }
-                            rawAirQualityStations.forEach { add(IgnoreCandidate(it.name, "NRW")) }
-                            rawRwthPhysikStation?.let { add(IgnoreCandidate(it.name, "RWTH")) }
-                            rawRwthKlimageoStations.forEach { add(IgnoreCandidate(it.name, "RWTH")) }
-                            rawDwdOrsbachStation?.let { add(IgnoreCandidate(it.name, "DWD")) }
-                            rawEdkaStation?.let { add(IgnoreCandidate(it.name, "EDKA")) }
-                            rawCommunityStations.forEach { add(IgnoreCandidate(it.displayName, "Community")) }
-                        }.filterNot { StationIgnores.isSourceRemoved(it.sourceLabel.uppercase()) }.distinctBy { it.name }
+                        val allRaw = buildList {
+                            rawStations.forEach {
+                                add(IgnoreCandidate(it.name, "Klimanetz", sourceDeactivated = StationIgnores.isSourceRemoved("KLIMANETZ")))
+                            }
+                            rawAirQualityStations.forEach {
+                                add(IgnoreCandidate(it.name, "NRW", sourceDeactivated = StationIgnores.isSourceRemoved("NRW")))
+                            }
+                            rawRwthPhysikStation?.let {
+                                add(IgnoreCandidate(it.name, "RWTH", sourceDeactivated = StationIgnores.isSourceRemoved("RWTH")))
+                            }
+                            rawRwthKlimageoStations.forEach {
+                                add(IgnoreCandidate(it.name, "RWTH", sourceDeactivated = StationIgnores.isSourceRemoved("RWTH")))
+                            }
+                            rawDwdOrsbachStation?.let {
+                                add(IgnoreCandidate(it.name, "DWD", sourceDeactivated = StationIgnores.isSourceRemoved("DWD")))
+                            }
+                            rawEdkaStation?.let {
+                                add(IgnoreCandidate(it.name, "EDKA", sourceDeactivated = StationIgnores.isSourceRemoved("EDKA")))
+                            }
+                            rawCommunityStations.forEach {
+                                add(IgnoreCandidate(it.displayName, "Community", sourceDeactivated = StationIgnores.isSourceRemoved("COMMUNITY")))
+                            }
+                        }
+                        val knownNames = allRaw.mapTo(mutableSetOf()) { it.name }
+                        val syntheticIgnored = StationIgnores.allIgnoredStationNamesIncludingMetrics()
+                            .filter { it !in knownNames }
+                            .map { ignoredName ->
+                                val (srcLabel, srcKey) = when {
+                                    ignoredName.startsWith("Sensor #") -> "Community" to "COMMUNITY"
+                                    ignoredName.startsWith("RWTH") -> "RWTH" to "RWTH"
+                                    ignoredName.startsWith("DWD") -> "DWD" to "DWD"
+                                    ignoredName.contains("Merzbrück", ignoreCase = true) || ignoredName.contains("EDKA", ignoreCase = true) -> "EDKA" to "EDKA"
+                                    ignoredName in setOf("Aachen-Burtscheid", "Aachen Wilhelmstraße", "Aachen Adalbertsteinweg", "Aachen-Haaren") -> "NRW" to "NRW"
+                                    else -> "Klimanetz" to "KLIMANETZ"
+                                }
+                                IgnoreCandidate(
+                                    name = ignoredName,
+                                    sourceLabel = srcLabel,
+                                    sourceDeactivated = StationIgnores.isSourceRemoved(srcKey)
+                                )
+                            }
+                        (allRaw + syntheticIgnored).distinctBy { it.name }
                     }
                     StationIgnoreSheet(
                         candidates = ignoreCandidates,
@@ -2402,6 +2746,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         StationSheetWithIgnoreFooter(
                             stationName = selectedStation!!.name,
+                            selectedMetric = mapMetric,
                             onIgnore = { name ->
                                 ignoreFocusName = name
                                 showIgnoreSheet = true
@@ -3386,12 +3731,12 @@ private class DoubleTapDragZoomOverlay(context: Context) : Overlay() {
 @Composable
 private fun CompactMapHeader(
     mapMetric: MapMetric,
+    availableMetrics: List<MapMetric> = MapMetric.entries,
     mapBaseLayer: MapBaseLayer,
     mapThemeMode: MapThemeMode,
     stats: MapMetricStats?,
     useRelativeScale: Boolean,
     showKlimanetzOverlay: Boolean,
-    showLocationMarkersOverlay: Boolean,
     showGradientOverlay: Boolean,
     showTreeOverlay: Boolean,
     showDistrictOverlay: Boolean,
@@ -3400,8 +3745,8 @@ private fun CompactMapHeader(
     showRwthPhysikOverlay: Boolean,
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
-    showRadarOverlay: Boolean,
     showCommunityOverlay: Boolean,
+    showTimeline: Boolean,
     showMapSwitch: Boolean,
     showLegend: Boolean,
     hasAvailableUpdate: Boolean,
@@ -3417,7 +3762,6 @@ private fun CompactMapHeader(
     onToggleRelativeScale: (Boolean) -> Unit,
     onToggleGradientOverlay: (Boolean) -> Unit,
     onToggleKlimanetzOverlay: (Boolean) -> Unit,
-    onToggleLocationMarkersOverlay: (Boolean) -> Unit,
     onToggleTreeOverlay: (Boolean) -> Unit,
     onToggleDistrictOverlay: (Boolean) -> Unit,
     onToggleAirQualityOverlay: (Boolean) -> Unit,
@@ -3425,8 +3769,8 @@ private fun CompactMapHeader(
     onToggleRwthPhysikOverlay: (Boolean) -> Unit,
     onToggleDwdOverlay: (Boolean) -> Unit,
     onToggleEdkaOverlay: (Boolean) -> Unit,
-    onToggleRadarOverlay: (Boolean) -> Unit,
     onToggleCommunityOverlay: (Boolean) -> Unit,
+    onToggleTimeline: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -3513,9 +3857,9 @@ private fun CompactMapHeader(
                         overflow = TextOverflow.Ellipsis
                     )
                     val subtitle = if (stats != null) {
-                        "${mapMetric.label} · Ø ${formatNum(stats.mean, mapMetric.minDecimals)} ${mapMetric.unit}"
+                        "Ø ${formatNum(stats.mean, mapMetric.minDecimals)} ${mapMetric.unit}"
                     } else {
-                        mapMetric.label
+                        "–"
                     }
                     Text(
                         text = subtitle,
@@ -3531,9 +3875,39 @@ private fun CompactMapHeader(
                 Spacer(Modifier.width(6.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Dedicated Historical Timeline Toggle Button
+                    val timelineBg by animateColorAsState(
+                        targetValue = if (showTimeline) colors.primaryContainer else colors.surfaceContainerHighest,
+                        label = "timelineBtnBg"
+                    )
+                    val timelineFg by animateColorAsState(
+                        targetValue = if (showTimeline) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        label = "timelineBtnFg"
+                    )
+                    val timelineRadius by animateDpAsState(
+                        targetValue = if (showTimeline) 14.dp else 20.dp,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                        label = "timelineBtnRadius"
+                    )
+                    Surface(
+                        onClick = { onToggleTimeline(!showTimeline) },
+                        shape = RoundedCornerShape(timelineRadius),
+                        color = timelineBg,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = "Zeitstrahl (24h / 30 Tage)",
+                                tint = timelineFg,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
                     // Quick Background Map Switch Button
                     val mapSwitchBg by animateColorAsState(
                         targetValue = if (showMapSwitch) colors.primaryContainer else colors.surfaceContainerHighest,
@@ -3548,51 +3922,19 @@ private fun CompactMapHeader(
                         animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
                         label = "mapSwitchRadius"
                     )
-                    val hasMapOverlay = showRadarOverlay || showTreeOverlay || showDistrictOverlay
                     Surface(
                         onClick = onToggleMapSwitch,
                         shape = RoundedCornerShape(mapSwitchRadius),
                         color = mapSwitchBg,
-                        modifier = Modifier
-                            .height(40.dp)
-                            .widthIn(min = 40.dp)
-                            .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f))
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = if (hasMapOverlay) 9.dp else 0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Layers,
                                 contentDescription = "Karte & Ebenen (${mapBaseLayer.label})",
                                 tint = mapSwitchFg,
                                 modifier = Modifier.size(19.dp)
                             )
-                            if (showRadarOverlay) {
-                                Icon(
-                                    imageVector = Icons.Default.Radar,
-                                    contentDescription = "Regenradar aktiv",
-                                    tint = if (showMapSwitch) colors.onPrimaryContainer else colors.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            if (showTreeOverlay) {
-                                Icon(
-                                    imageVector = Icons.Default.Park,
-                                    contentDescription = "Baumkataster aktiv",
-                                    tint = if (showMapSwitch) colors.onPrimaryContainer else colors.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            if (showDistrictOverlay) {
-                                Icon(
-                                    imageVector = Icons.Default.Map,
-                                    contentDescription = "Stadtbezirke aktiv",
-                                    tint = if (showMapSwitch) colors.onPrimaryContainer else colors.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                         }
                     }
                     val scaleToggleBg by animateColorAsState(
@@ -3672,7 +4014,7 @@ private fun CompactMapHeader(
                 }
             }
 
-            // Row 2: Material 3 Expressive Connected Button Group (horizontally scrollable for all metrics)
+            // Row 2: Material 3 Expressive Connected Button Group (horizontally scrollable for available metrics)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3680,7 +4022,7 @@ private fun CompactMapHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                val entries = MapMetric.entries
+                val entries = availableMetrics.ifEmpty { listOf(MapMetric.TEMPERATURE) }
                 val shapeSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
                 entries.forEachIndexed { idx, metric ->
                     val selected = mapMetric == metric
@@ -3749,12 +4091,11 @@ private fun CompactMapHeader(
                     color = colors.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(modifier = Modifier.padding(10.dp)) {
+                    Box(modifier = Modifier.padding(12.dp)) {
                         HeaderMapSwitcherContent(
                             selectedLayer = mapBaseLayer,
                             themeMode = mapThemeMode,
                             showKlimanetzOverlay = showKlimanetzOverlay,
-                            showLocationMarkersOverlay = showLocationMarkersOverlay,
                             showTreeOverlay = showTreeOverlay,
                             showDistrictOverlay = showDistrictOverlay,
                             showAirQualityOverlay = showAirQualityOverlay,
@@ -3762,12 +4103,10 @@ private fun CompactMapHeader(
                             showRwthPhysikOverlay = showRwthPhysikOverlay,
                             showDwdOverlay = showDwdOverlay,
                             showEdkaOverlay = showEdkaOverlay,
-                            showRadarOverlay = showRadarOverlay,
                             showCommunityOverlay = showCommunityOverlay,
                             onSelectLayer = onSelectBaseLayer,
                             onSelectThemeMode = onSelectMapThemeMode,
                             onToggleKlimanetzOverlay = onToggleKlimanetzOverlay,
-                            onToggleLocationMarkersOverlay = onToggleLocationMarkersOverlay,
                             onToggleTreeOverlay = onToggleTreeOverlay,
                             onToggleDistrictOverlay = onToggleDistrictOverlay,
                             onToggleAirQualityOverlay = onToggleAirQualityOverlay,
@@ -3775,7 +4114,6 @@ private fun CompactMapHeader(
                             onToggleRwthPhysikOverlay = onToggleRwthPhysikOverlay,
                             onToggleDwdOverlay = onToggleDwdOverlay,
                             onToggleEdkaOverlay = onToggleEdkaOverlay,
-                            onToggleRadarOverlay = onToggleRadarOverlay,
                             onToggleCommunityOverlay = onToggleCommunityOverlay
                         )
                     }
@@ -3810,12 +4148,20 @@ private fun CompactMapHeader(
     }
 }
 
+private fun mapPreviewDrawableRes(layer: MapBaseLayer): Int = when (layer) {
+    MapBaseLayer.OSM -> R.drawable.map_preview_osm
+    MapBaseLayer.STADTPLAN_AACHEN -> R.drawable.map_preview_stadtplan
+    MapBaseLayer.TOPPLUS_GRAY -> R.drawable.map_preview_topplus_gray
+    MapBaseLayer.TOPPLUS_COLOR -> R.drawable.map_preview_topplus_color
+    MapBaseLayer.BASEMAP_DE -> R.drawable.map_preview_basemap_de
+    MapBaseLayer.NRW_DOP -> R.drawable.map_preview_nrw_dop
+}
+
 @Composable
 private fun HeaderMapSwitcherContent(
     selectedLayer: MapBaseLayer,
     themeMode: MapThemeMode,
     showKlimanetzOverlay: Boolean,
-    showLocationMarkersOverlay: Boolean,
     showTreeOverlay: Boolean,
     showDistrictOverlay: Boolean,
     showAirQualityOverlay: Boolean,
@@ -3823,12 +4169,10 @@ private fun HeaderMapSwitcherContent(
     showRwthPhysikOverlay: Boolean,
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
-    showRadarOverlay: Boolean,
     showCommunityOverlay: Boolean,
     onSelectLayer: (MapBaseLayer) -> Unit,
     onSelectThemeMode: (MapThemeMode) -> Unit,
     onToggleKlimanetzOverlay: (Boolean) -> Unit,
-    onToggleLocationMarkersOverlay: (Boolean) -> Unit,
     onToggleTreeOverlay: (Boolean) -> Unit,
     onToggleDistrictOverlay: (Boolean) -> Unit,
     onToggleAirQualityOverlay: (Boolean) -> Unit,
@@ -3836,10 +4180,29 @@ private fun HeaderMapSwitcherContent(
     onToggleRwthPhysikOverlay: (Boolean) -> Unit,
     onToggleDwdOverlay: (Boolean) -> Unit,
     onToggleEdkaOverlay: (Boolean) -> Unit,
-    onToggleRadarOverlay: (Boolean) -> Unit,
     onToggleCommunityOverlay: (Boolean) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val systemDark = isSystemInDarkTheme()
+    val previewDark = when (themeMode) {
+        MapThemeMode.AUTO -> systemDark
+        MapThemeMode.LIGHT -> false
+        MapThemeMode.DARK -> true
+    }
+    val darkPreviewFilter = remember(previewDark) {
+        if (previewDark) {
+            ComposeColorFilter.colorMatrix(
+                ComposeColorMatrix(
+                    floatArrayOf(
+                        -0.88f, 0f, 0f, 0f, 232f,
+                        0f, -0.88f, 0f, 0f, 236f,
+                        0f, 0f, -0.82f, 0f, 240f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        } else null
+    }
     val shapeSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
     val orderedLayers = remember {
         listOf(
@@ -3854,118 +4217,8 @@ private fun HeaderMapSwitcherContent(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Karte & Stil",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurfaceVariant
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                val modes = MapThemeMode.entries
-                modes.forEachIndexed { idx, mode ->
-                    val sel = themeMode == mode
-                    val startR = if (sel || idx == 0) 11.dp else 4.dp
-                    val endR = if (sel || idx == modes.lastIndex) 11.dp else 4.dp
-                    Box(
-                        modifier = Modifier
-                            .height(28.dp)
-                            .widthIn(min = 34.dp)
-                            .clip(
-                                RoundedCornerShape(
-                                    topStart = startR,
-                                    bottomStart = startR,
-                                    topEnd = endR,
-                                    bottomEnd = endR
-                                )
-                            )
-                            .background(if (sel) colors.primaryContainer else colors.surfaceContainerHighest)
-                            .clickable { if (!sel) onSelectThemeMode(mode) }
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = when (mode) {
-                                MapThemeMode.AUTO -> Icons.Default.BrightnessAuto
-                                MapThemeMode.LIGHT -> Icons.Default.LightMode
-                                MapThemeMode.DARK -> Icons.Default.DarkMode
-                            },
-                            contentDescription = mode.label,
-                            tint = if (sel) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Compact 2×3 map layer grid (all 6 base maps visible in just 2 slim rows)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            orderedLayers.chunked(3).forEach { triple ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    triple.forEach { layer ->
-                        val sel = layer == selectedLayer
-                        Surface(
-                            onClick = { if (!sel) onSelectLayer(layer) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (sel) colors.primaryContainer else colors.surfaceContainerHighest,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(30.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-                            ) {
-                                if (sel) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = colors.onPrimaryContainer,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Text(
-                                    text = when (layer) {
-                                        MapBaseLayer.OSM -> "OSM"
-                                        MapBaseLayer.STADTPLAN_AACHEN -> "Stadtplan"
-                                        MapBaseLayer.TOPPLUS_GRAY -> "TopPlus Grau"
-                                        MapBaseLayer.TOPPLUS_COLOR -> "TopPlus"
-                                        MapBaseLayer.BASEMAP_DE -> "Basemap"
-                                        MapBaseLayer.NRW_DOP -> "Luftbild"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         @Composable
         fun LayerTogglePill(
             label: String,
@@ -3990,7 +4243,7 @@ private fun HeaderMapSwitcherContent(
                     .clip(RoundedCornerShape(pillRadius))
                     .background(pillBg)
                     .clickable(onClick = onClick)
-                    .padding(horizontal = 7.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
             ) {
@@ -4011,130 +4264,257 @@ private fun HeaderMapSwitcherContent(
             }
         }
 
-        // Section 1: Display overlays (Radar, Trees, Districts)
-        Text(
-            text = "Anzeige-Ebenen",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LayerTogglePill(
-                label = "Radar",
-                icon = Icons.Default.Radar,
-                active = showRadarOverlay,
-                onClick = { onToggleRadarOverlay(!showRadarOverlay) },
-                modifier = Modifier.weight(1f)
-            )
-            LayerTogglePill(
-                label = "Bäume",
-                icon = Icons.Default.Park,
-                active = showTreeOverlay,
-                onClick = { onToggleTreeOverlay(!showTreeOverlay) },
-                modifier = Modifier.weight(1f)
-            )
-            LayerTogglePill(
-                label = "Bezirke",
-                icon = Icons.Default.Map,
-                active = showDistrictOverlay,
-                onClick = { onToggleDistrictOverlay(!showDistrictOverlay) },
-                modifier = Modifier.weight(1f)
-            )
-            LayerTogglePill(
-                label = "Pins",
-                icon = Icons.Default.LocationOn,
-                active = showLocationMarkersOverlay,
-                onClick = { onToggleLocationMarkersOverlay(!showLocationMarkersOverlay) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Section 2: Station networks (clearly separated from display overlays)
-        Text(
-            text = "Stationen",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp)
-        )
+        // Section 1: Karte & Stil + compact Bäume & Bezirke + visual map strip
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val stationPills = buildList<@Composable (Modifier) -> Unit> {
-                if (!StationIgnores.isSourceRemoved("KLIMANETZ")) add { mod ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Karte & Stil",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     LayerTogglePill(
-                        label = "Klimanetz",
-                        icon = Icons.Default.Thermostat,
-                        active = showKlimanetzOverlay,
-                        onClick = { onToggleKlimanetzOverlay(!showKlimanetzOverlay) },
-                        modifier = mod
+                        label = "Bäume",
+                        icon = Icons.Default.Park,
+                        active = showTreeOverlay,
+                        onClick = { onToggleTreeOverlay(!showTreeOverlay) },
+                        modifier = Modifier.height(26.dp)
+                    )
+                    LayerTogglePill(
+                        label = "Bezirke",
+                        icon = Icons.Default.Map,
+                        active = showDistrictOverlay,
+                        onClick = { onToggleDistrictOverlay(!showDistrictOverlay) },
+                        modifier = Modifier.height(26.dp)
                     )
                 }
-                if (!StationIgnores.isSourceRemoved("NRW")) add { mod ->
-                    // NRW covers both live LANUK stations and NO₂ passive samplers
-                    val nrwActive = showAirQualityOverlay || showPassiveNo2Overlay
-                    LayerTogglePill(
-                        label = "NRW",
-                        icon = Icons.Default.Air,
-                        active = nrwActive,
-                        onClick = {
-                            onToggleAirQualityOverlay(!nrwActive)
-                            onTogglePassiveNo2Overlay(!nrwActive)
-                        },
-                        modifier = mod
-                    )
-                }
-                if (!StationIgnores.isSourceRemoved("RWTH")) add { mod ->
-                    LayerTogglePill(
-                        label = "RWTH",
-                        icon = Icons.Default.Sensors,
-                        active = showRwthPhysikOverlay,
-                        onClick = { onToggleRwthPhysikOverlay(!showRwthPhysikOverlay) },
-                        modifier = mod
-                    )
-                }
-                if (!StationIgnores.isSourceRemoved("DWD")) add { mod ->
-                    LayerTogglePill(
-                        label = "DWD",
-                        icon = Icons.Default.Cloud,
-                        active = showDwdOverlay,
-                        onClick = { onToggleDwdOverlay(!showDwdOverlay) },
-                        modifier = mod
-                    )
-                }
-                if (!StationIgnores.isSourceRemoved("EDKA")) add { mod ->
-                    LayerTogglePill(
-                        label = "EDKA",
-                        icon = Icons.Default.FlightTakeoff,
-                        active = showEdkaOverlay,
-                        onClick = { onToggleEdkaOverlay(!showEdkaOverlay) },
-                        modifier = mod
-                    )
-                }
-                if (!StationIgnores.isSourceRemoved("COMMUNITY")) add { mod ->
-                    LayerTogglePill(
-                        label = "Community",
-                        icon = Icons.Default.Groups,
-                        active = showCommunityOverlay,
-                        onClick = { onToggleCommunityOverlay(!showCommunityOverlay) },
-                        modifier = mod
-                    )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val modes = MapThemeMode.entries
+                    modes.forEachIndexed { idx, mode ->
+                        val sel = themeMode == mode
+                        val startR = if (sel || idx == 0) 11.dp else 4.dp
+                        val endR = if (sel || idx == modes.lastIndex) 11.dp else 4.dp
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .widthIn(min = 28.dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = startR,
+                                        bottomStart = startR,
+                                        topEnd = endR,
+                                        bottomEnd = endR
+                                    )
+                                )
+                                .background(if (sel) colors.primaryContainer else colors.surfaceContainerHighest)
+                                .clickable { if (!sel) onSelectThemeMode(mode) }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when (mode) {
+                                    MapThemeMode.AUTO -> Icons.Default.BrightnessAuto
+                                    MapThemeMode.LIGHT -> Icons.Default.LightMode
+                                    MapThemeMode.DARK -> Icons.Default.DarkMode
+                                },
+                                contentDescription = mode.label,
+                                tint = if (sel) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
-            stationPills.chunked(3).forEach { rowPills ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    rowPills.forEach { pill -> pill(Modifier.weight(1f)) }
-                    repeat(3 - rowPills.size) { Spacer(Modifier.weight(1f)) }
+
+            // Visual & compact single-row scrollable map thumbnail strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                orderedLayers.forEach { layer ->
+                    val sel = layer == selectedLayer
+                    val tileLabel = when (layer) {
+                        MapBaseLayer.OSM -> "OSM"
+                        MapBaseLayer.STADTPLAN_AACHEN -> "Stadtplan"
+                        MapBaseLayer.TOPPLUS_GRAY -> "TopPlus Grau"
+                        MapBaseLayer.TOPPLUS_COLOR -> "TopPlus"
+                        MapBaseLayer.BASEMAP_DE -> "Basemap"
+                        MapBaseLayer.NRW_DOP -> "Luftbild"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(74.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(
+                                width = if (sel) 2.2.dp else 1.dp,
+                                color = if (sel) colors.primary else colors.outlineVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { if (!sel) onSelectLayer(layer) }
+                    ) {
+                        Image(
+                            painter = painterResource(id = mapPreviewDrawableRes(layer)),
+                            contentDescription = layer.label,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = if (layer.supportsDarkInvert) darkPreviewFilter else null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.18f),
+                                            Color.Black.copy(alpha = 0.72f)
+                                        )
+                                    )
+                                )
+                        )
+                        if (sel) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Aktiv",
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = tileLabel,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 2: Station sources
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Stations-Quellen",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurfaceVariant
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val stationPills = buildList<@Composable (Modifier) -> Unit> {
+                    if (!StationIgnores.isSourceRemoved("KLIMANETZ")) add { mod ->
+                        LayerTogglePill(
+                            label = "Klimanetz",
+                            icon = Icons.Default.Thermostat,
+                            active = showKlimanetzOverlay,
+                            onClick = { onToggleKlimanetzOverlay(!showKlimanetzOverlay) },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("NRW")) add { mod ->
+                        // NRW covers both live LANUK stations and NO₂ passive samplers
+                        val nrwActive = showAirQualityOverlay || showPassiveNo2Overlay
+                        LayerTogglePill(
+                            label = "NRW",
+                            icon = Icons.Default.Air,
+                            active = nrwActive,
+                            onClick = {
+                                onToggleAirQualityOverlay(!nrwActive)
+                                onTogglePassiveNo2Overlay(!nrwActive)
+                            },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("DWD")) add { mod ->
+                        LayerTogglePill(
+                            label = "DWD",
+                            icon = Icons.Default.Cloud,
+                            active = showDwdOverlay,
+                            onClick = { onToggleDwdOverlay(!showDwdOverlay) },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("RWTH")) add { mod ->
+                        LayerTogglePill(
+                            label = "RWTH",
+                            icon = Icons.Default.Sensors,
+                            active = showRwthPhysikOverlay,
+                            onClick = { onToggleRwthPhysikOverlay(!showRwthPhysikOverlay) },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("EDKA")) add { mod ->
+                        LayerTogglePill(
+                            label = "EDKA",
+                            icon = Icons.Default.FlightTakeoff,
+                            active = showEdkaOverlay,
+                            onClick = { onToggleEdkaOverlay(!showEdkaOverlay) },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("COMMUNITY")) add { mod ->
+                        LayerTogglePill(
+                            label = "Community",
+                            icon = Icons.Default.Groups,
+                            active = showCommunityOverlay,
+                            onClick = { onToggleCommunityOverlay(!showCommunityOverlay) },
+                            modifier = mod
+                        )
+                    }
+                }
+                stationPills.chunked(3).forEach { rowPills ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        rowPills.forEach { pill -> pill(Modifier.weight(1f)) }
+                        repeat(3 - rowPills.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -4493,7 +4873,7 @@ private fun OsmMapView(
     mapMetric: MapMetric,
     useRelativeScale: Boolean,
     showKlimanetzOverlay: Boolean,
-    showLocationMarkersOverlay: Boolean,
+    showGlobalManualPin: Boolean,
     isEditingLocation: Boolean,
     missingMetricDisplayMode: MissingMetricDisplayMode,
     showGradientOverlay: Boolean,
@@ -4506,14 +4886,12 @@ private fun OsmMapView(
     dwdOrsbachStation: DwdOrsbachStation?,
     edkaStation: EdkaStation?,
     communityStations: List<CommunitySensorStation>,
-    activeRadarFrame: RainRadarFrame?,
     pinnedStationNames: Set<String>,
     showAirQualityOverlay: Boolean,
     showPassiveNo2Overlay: Boolean,
     showRwthPhysikOverlay: Boolean,
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
-    showRadarOverlay: Boolean,
     showCommunityOverlay: Boolean,
     darkMapEnabled: Boolean,
     mapBaseLayer: MapBaseLayer,
@@ -4555,7 +4933,6 @@ private fun OsmMapView(
     val density = context.resources.displayMetrics.density
     var treeTileProvider by remember { mutableStateOf<MapTileProviderBasic?>(null) }
     var treeOverlay by remember { mutableStateOf<TilesOverlay?>(null) }
-    val rainRadarOverlay = remember { RainRadarOverlay() }
     val gradientOverlay = remember { RelativeGradientOverlay() }
     val districtBordersOverlay = remember(density) { DistrictBordersOverlay(density) }
     val linesLayer = remember { FolderOverlay() }
@@ -4590,7 +4967,6 @@ private fun OsmMapView(
             controller.setZoom(14.0)
             controller.setCenter(initialCenter)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            overlays.add(rainRadarOverlay)
             overlays.add(gradientOverlay)
             overlays.add(districtBordersOverlay)
             overlays.add(linesLayer)
@@ -4618,11 +4994,6 @@ private fun OsmMapView(
         } else {
             treeOverlay?.isEnabled = showTreeOverlay
         }
-        mapView.invalidate()
-    }
-
-    LaunchedEffect(showRadarOverlay, activeRadarFrame) {
-        rainRadarOverlay.update(showRadarOverlay, activeRadarFrame)
         mapView.invalidate()
     }
 
@@ -5098,7 +5469,6 @@ private fun OsmMapView(
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.removeMapListener(listener)
             treeTileProvider?.detach()
-            rainRadarOverlay.clear()
         }
     }
 
@@ -5116,10 +5486,29 @@ private fun OsmMapView(
         mapView.invalidate()
     }
 
+    // Stations actively considered by the pin currently being moved are always shown on the map while dragging
+    val editingConsideredStations = remember(isEditingLocation, widgetManualPins, manualNearestStations) {
+        if (!isEditingLocation) {
+            emptyList()
+        } else {
+            val editingWidgetPins = widgetManualPins.filter { !it.showMarker }
+            if (editingWidgetPins.isNotEmpty()) {
+                editingWidgetPins.flatMap { it.nearestStations }.distinctBy { it.name }
+            } else {
+                manualNearestStations
+            }
+        }
+    }
+    val editingConsideredNames = remember(editingConsideredStations) {
+        editingConsideredStations.mapTo(mutableSetOf()) { it.name }
+    }
+
     // Layer 2: Station markers (colored by fixed or relative scale; dark-adapted in dark map mode)
     LaunchedEffect(
         stations,
         showKlimanetzOverlay,
+        isEditingLocation,
+        editingConsideredStations,
         missingMetricDisplayMode,
         mapMetric,
         useRelativeScale,
@@ -5129,28 +5518,38 @@ private fun OsmMapView(
         pinnedRingColor
     ) {
         stationsLayer.items.clear()
-        if (showKlimanetzOverlay) {
-            val nowMs = System.currentTimeMillis()
-            val hideMissing = missingMetricDisplayMode == MissingMetricDisplayMode.HIDE
-            stations.forEach { s ->
-                if (hideMissing && mapMetric.extractValue(s) == null) return@forEach
-                val marker = Marker(mapView)
-                marker.position = GeoPoint(s.lat, s.lon)
-                marker.title = s.name
-                marker.infoWindow = null
-                val (drawable, anchorY) = buildCircularStationMarkerDrawable(
-                    sensor = s,
-                    nowMs = nowMs,
-                    subtleBottomTag = null
-                )
-                marker.icon = drawable
-                marker.setAnchor(Marker.ANCHOR_CENTER, anchorY)
-                marker.setOnMarkerClickListener { _, _ ->
-                    latestOnStationClick(s)
-                    true
-                }
-                stationsLayer.add(marker)
+        val nowMs = System.currentTimeMillis()
+        val hideMissing = missingMetricDisplayMode == MissingMetricDisplayMode.HIDE
+        val addedNames = HashSet<String>()
+
+        fun addStationMarker(s: Sensor) {
+            if (!addedNames.add(s.name)) return
+            val marker = Marker(mapView)
+            marker.position = GeoPoint(s.lat, s.lon)
+            marker.title = s.name
+            marker.infoWindow = null
+            val (drawable, anchorY) = buildCircularStationMarkerDrawable(
+                sensor = s,
+                nowMs = nowMs,
+                subtleBottomTag = null
+            )
+            marker.icon = drawable
+            marker.setAnchor(Marker.ANCHOR_CENTER, anchorY)
+            marker.setOnMarkerClickListener { _, _ ->
+                latestOnStationClick(s)
+                true
             }
+            stationsLayer.add(marker)
+        }
+
+        if (showKlimanetzOverlay) {
+            stations.forEach { s ->
+                if (hideMissing && mapMetric.extractValue(s) == null && s.name !in editingConsideredNames) return@forEach
+                addStationMarker(s)
+            }
+        }
+        if (isEditingLocation) {
+            editingConsideredStations.forEach { s -> addStationMarker(s) }
         }
         mapView.invalidate()
     }
@@ -5160,6 +5559,7 @@ private fun OsmMapView(
     val visibleStationNames = remember(
         stations,
         showKlimanetzOverlay,
+        editingConsideredNames,
         missingMetricDisplayMode,
         mapMetric,
         airQualityStations,
@@ -5174,6 +5574,7 @@ private fun OsmMapView(
     ) {
         val hideMissing = missingMetricDisplayMode == MissingMetricDisplayMode.HIDE
         buildSet {
+            addAll(editingConsideredNames)
             if (showKlimanetzOverlay) {
                 stations.forEach { s ->
                     if (!hideMissing || mapMetric.extractValue(s) != null) add(s.name)
@@ -5205,9 +5606,9 @@ private fun OsmMapView(
         }
     }
 
-    // Layer 1 (polylines) & Layer 3 (GPS blue dot + manual red pin + per-widget pins)
+    // Layer 1 (polylines) & Layer 3 (GPS blue dot always visible + global manual pin only in manual mode or while moving + widget pins)
     LaunchedEffect(
-        showLocationMarkersOverlay,
+        showGlobalManualPin,
         isEditingLocation,
         visibleStationNames,
         gpsLocation,
@@ -5223,83 +5624,78 @@ private fun OsmMapView(
         linesLayer.items.clear()
         locationsLayer.items.clear()
 
-        val shouldDrawPins = showLocationMarkersOverlay || isEditingLocation
-        if (shouldDrawPins) {
-            fun addConnectionLines(origin: GeoPoint, targetStations: List<Sensor>, color: Int) {
-                targetStations.forEach { station ->
-                    if (station.name !in visibleStationNames) return@forEach
-                    val line = Polyline(mapView).apply {
-                        setPoints(listOf(origin, GeoPoint(station.lat, station.lon)))
-                        outlinePaint.color = color
-                        outlinePaint.strokeWidth = lineStrokeWidth
-                        outlinePaint.isAntiAlias = true
-                        infoWindow = null
-                    }
-                    linesLayer.add(line)
+        fun addConnectionLines(origin: GeoPoint, targetStations: List<Sensor>, color: Int) {
+            targetStations.forEach { station ->
+                if (station.name !in visibleStationNames) return@forEach
+                val line = Polyline(mapView).apply {
+                    setPoints(listOf(origin, GeoPoint(station.lat, station.lon)))
+                    outlinePaint.color = color
+                    outlinePaint.strokeWidth = lineStrokeWidth
+                    outlinePaint.isAntiAlias = true
+                    infoWindow = null
+                }
+                linesLayer.add(line)
+            }
+        }
+
+        // Static widget pins (violet)
+        widgetManualPins.filter { it.showMarker }.forEach { wPin ->
+            addConnectionLines(wPin.location, wPin.nearestStations, wPin.color)
+        }
+
+        // Own GPS location dot is always shown; connection lines follow GPS when Mein Aachen uses GPS
+        if (gpsLocation != null && !showGlobalManualPin && !isEditingLocation) {
+            addConnectionLines(gpsLocation, gpsNearestStations, GPS_DOT_COLOR)
+        }
+
+        // Global manual red pin lines: shown only when Mein Aachen is on Manual OR while moving the global pin
+        val editingGlobalPin = isEditingLocation && !showStaticManualPin
+        if (showGlobalManualPin || editingGlobalPin) {
+            addConnectionLines(activeManualPoint, manualNearestStations, MANUAL_PIN_COLOR)
+        }
+
+        // Active editing widget pin preview lines
+        widgetManualPins.filter { !it.showMarker }.forEach { wPin ->
+            addConnectionLines(wPin.location, wPin.nearestStations, wPin.color)
+        }
+
+        if (gpsLocation != null) {
+            val gpsMarker = Marker(mapView).apply {
+                position = gpsLocation
+                icon = blueGpsDotDrawable
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                infoWindow = null
+                setOnMarkerClickListener { _, _ -> false }
+            }
+            locationsLayer.add(gpsMarker)
+        }
+
+        if (showGlobalManualPin && showStaticManualPin) {
+            val pinMarker = Marker(mapView).apply {
+                position = manualLocation
+                icon = redPinDrawable
+                setAnchor(Marker.ANCHOR_CENTER, 22f / 24f)
+                infoWindow = null
+                setOnMarkerClickListener { _, _ ->
+                    latestOnManualPinClick()
+                    true
                 }
             }
+            locationsLayer.add(pinMarker)
+        }
 
-            if (showLocationMarkersOverlay) {
-                // Static widget pins (violet), GPS (blue), red manual pin (red), and active editing widget pin on top
-                widgetManualPins.filter { it.showMarker }.forEach { wPin ->
-                    addConnectionLines(wPin.location, wPin.nearestStations, wPin.color)
-                }
-
-                if (gpsLocation != null) {
-                    addConnectionLines(gpsLocation, gpsNearestStations, GPS_DOT_COLOR)
-                }
-
-                addConnectionLines(activeManualPoint, manualNearestStations, MANUAL_PIN_COLOR)
-
-                widgetManualPins.filter { !it.showMarker }.forEach { wPin ->
-                    addConnectionLines(wPin.location, wPin.nearestStations, wPin.color)
-                }
-
-                if (gpsLocation != null) {
-                    val gpsMarker = Marker(mapView).apply {
-                        position = gpsLocation
-                        icon = blueGpsDotDrawable
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                        setOnMarkerClickListener { _, _ -> false }
-                    }
-                    locationsLayer.add(gpsMarker)
-                }
-
-                if (showStaticManualPin) {
-                    val pinMarker = Marker(mapView).apply {
-                        position = manualLocation
-                        icon = redPinDrawable
-                        setAnchor(Marker.ANCHOR_CENTER, 22f / 24f)
-                        infoWindow = null
-                        setOnMarkerClickListener { _, _ ->
-                            latestOnManualPinClick()
-                            true
-                        }
-                    }
-                    locationsLayer.add(pinMarker)
-                }
-
-                widgetManualPins.filter { it.showMarker }.forEach { wPin ->
-                    val wMarker = Marker(mapView).apply {
-                        position = wPin.location
-                        icon = createWidgetPinDrawable(context, density, wPin.displayNumber, wPin.color)
-                        setAnchor(Marker.ANCHOR_CENTER, 22f / 24f)
-                        infoWindow = null
-                        setOnMarkerClickListener { _, _ ->
-                            latestOnWidgetPinClick(wPin.widgetId)
-                            true
-                        }
-                    }
-                    locationsLayer.add(wMarker)
-                }
-            } else if (isEditingLocation) {
-                // Even when location markers are hidden globally, keep live preview lines while moving a pin
-                addConnectionLines(activeManualPoint, manualNearestStations, MANUAL_PIN_COLOR)
-                widgetManualPins.filter { !it.showMarker }.forEach { wPin ->
-                    addConnectionLines(wPin.location, wPin.nearestStations, wPin.color)
+        widgetManualPins.filter { it.showMarker }.forEach { wPin ->
+            val wMarker = Marker(mapView).apply {
+                position = wPin.location
+                icon = createWidgetPinDrawable(context, density, wPin.displayNumber, wPin.color)
+                setAnchor(Marker.ANCHOR_CENTER, 22f / 24f)
+                infoWindow = null
+                setOnMarkerClickListener { _, _ ->
+                    latestOnWidgetPinClick(wPin.widgetId)
+                    true
                 }
             }
+            locationsLayer.add(wMarker)
         }
 
         mapView.invalidate()
@@ -5361,7 +5757,8 @@ fun SettingsScreen(
     onPickManualLocationOnMap: (widgetId: Int?) -> Unit,
     onWidgetPinsChanged: () -> Unit = {},
     onPinnedStationsChanged: () -> Unit = {},
-    onMapVisualSettingsChanged: () -> Unit = {}
+    onMapVisualSettingsChanged: () -> Unit = {},
+    onSourcesChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -5439,6 +5836,7 @@ fun SettingsScreen(
     var alertGustEnabled by remember { mutableStateOf(KlimaStore.isAlertGustEnabled(context)) }
     var alertGustMs by remember { mutableIntStateOf(KlimaStore.alertGustThresholdMs(context)) }
     var alertResetTick by remember { mutableIntStateOf(0) }
+    var sourceSettingsTick by remember { mutableIntStateOf(0) }
 
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -7180,84 +7578,151 @@ fun SettingsScreen(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Compact 3-marker sample preview showing active light/dark & marker-text contrast
-                        Row(
+                        // Styled real-map station marker preview showing active map layer, light/dark mode & marker contrast
+                        val previewBaseLayer = remember(settingsOpenSeq) { KlimaStore.mapBaseLayer(context) }
+                        val previewBgRes = when (previewBaseLayer) {
+                            MapBaseLayer.OSM -> R.drawable.map_preview_osm
+                            MapBaseLayer.STADTPLAN_AACHEN -> R.drawable.map_preview_stadtplan
+                            MapBaseLayer.TOPPLUS_GRAY -> R.drawable.map_preview_topplus_gray
+                            MapBaseLayer.TOPPLUS_COLOR -> R.drawable.map_preview_topplus_color
+                            MapBaseLayer.BASEMAP_DE -> R.drawable.map_preview_basemap_de
+                            MapBaseLayer.NRW_DOP -> R.drawable.map_preview_nrw_dop
+                        }
+                        val darkPreviewFilter = remember(darkMapEnabled, previewBaseLayer) {
+                            if (darkMapEnabled && previewBaseLayer.supportsDarkInvert) {
+                                ComposeColorFilter.colorMatrix(
+                                    ComposeColorMatrix(
+                                        floatArrayOf(
+                                            -0.88f, 0f, 0f, 0f, 232f,
+                                            0f, -0.88f, 0f, 0f, 236f,
+                                            0f, 0f, -0.82f, 0f, 240f,
+                                            0f, 0f, 0f, 1f, 0f
+                                        )
+                                    )
+                                )
+                            } else null
+                        }
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (darkMapEnabled) Color(0xFF1A222C) else Color(0xFFE9EFF5))
-                                .padding(vertical = 10.dp, horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
+                                .height(86.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         ) {
-                            val samples = listOf<Pair<Double?, Boolean>>(4.2 to false, 12.8 to true, null to false, 24.5 to false)
-                            samples.forEach { (tempVal, isPinnedSample) ->
-                                if (tempVal == null) {
-                                    // Station without the selected value: dimmed or hidden depending on the setting below
-                                    if (missingMetricMode == MissingMetricDisplayMode.DIMMED) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .alpha(0.45f)
-                                                .clip(CircleShape)
-                                                .background(if (darkMapEnabled) Color(0xFF3A444F) else Color(0xFFB8C2CC))
-                                                .border(1.5.dp, if (darkMapEnabled) Color(0xFF6B7683) else Color.White, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("–", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (darkMapEnabled) Color(0xFFECF2F8) else Color(0xFF13191D))
+                            Image(
+                                painter = painterResource(id = previewBgRes),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = darkPreviewFilter,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (darkMapEnabled) {
+                                                listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.28f))
+                                            } else {
+                                                listOf(Color.Black.copy(alpha = 0.04f), Color.Black.copy(alpha = 0.14f))
+                                            }
+                                        )
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val samples = listOf<Pair<Double?, Boolean>>(4.2 to false, 12.8 to true, null to false, 24.5 to false)
+                                samples.forEach { (tempVal, isPinnedSample) ->
+                                    if (tempVal == null) {
+                                        if (missingMetricMode == MissingMetricDisplayMode.DIMMED) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(CircleShape)
+                                                    .background((if (darkMapEnabled) Color(0xFF3A444F) else Color(0xFFB8C2CC)).copy(alpha = 0.62f))
+                                                    .border(1.5.dp, (if (darkMapEnabled) Color(0xFF6B7683) else Color.White).copy(alpha = 0.72f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "–",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = (if (darkMapEnabled) Color(0xFFECF2F8) else Color(0xFF13191D)).copy(alpha = 0.75f)
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(Modifier.size(42.dp))
                                         }
-                                    } else {
-                                        Spacer(Modifier.size(40.dp))
+                                        return@forEach
                                     }
-                                    return@forEach
-                                }
-                                val rawColorInt = fixedColorForMetric(MapMetric.TEMPERATURE, tempVal)
-                                val finalBgInt = if (darkMapEnabled) {
-                                    val inv = 0.52f
-                                    val r = (android.graphics.Color.red(rawColorInt) * inv + 19 * 0.48f).roundToInt()
-                                    val g = (android.graphics.Color.green(rawColorInt) * inv + 25 * 0.48f).roundToInt()
-                                    val b = (android.graphics.Color.blue(rawColorInt) * inv + 32 * 0.48f).roundToInt()
-                                    android.graphics.Color.rgb(r, g, b)
-                                } else rawColorInt
-                                val outlineColor = when {
-                                    isPinnedSample -> cs.primary
-                                    darkMapEnabled -> Color(
-                                        red = (android.graphics.Color.red(rawColorInt) * 0.8f + 255 * 0.2f) / 255f,
-                                        green = (android.graphics.Color.green(rawColorInt) * 0.8f + 255 * 0.2f) / 255f,
-                                        blue = (android.graphics.Color.blue(rawColorInt) * 0.8f + 255 * 0.2f) / 255f
-                                    )
-                                    else -> Color.White
-                                }
-                                val lightText = if (darkMapEnabled) Color(0xFFECF2F8) else Color.White
-                                val darkText = Color(0xFF13191D)
-                                val labelColor = when (markerTextMode) {
-                                    MapMarkerTextMode.LIGHT -> lightText
-                                    MapMarkerTextMode.DARK -> darkText
-                                    MapMarkerTextMode.AUTO -> {
-                                        if (ColorUtils.calculateLuminance(finalBgInt) > 0.38) darkText else lightText
+                                    val rawColorInt = fixedColorForMetric(MapMetric.TEMPERATURE, tempVal)
+                                    val finalBgInt = if (darkMapEnabled) {
+                                        val inv = 0.52f
+                                        val r = (android.graphics.Color.red(rawColorInt) * inv + 19 * 0.48f).roundToInt()
+                                        val g = (android.graphics.Color.green(rawColorInt) * inv + 25 * 0.48f).roundToInt()
+                                        val b = (android.graphics.Color.blue(rawColorInt) * inv + 32 * 0.48f).roundToInt()
+                                        android.graphics.Color.rgb(r, g, b)
+                                    } else rawColorInt
+                                    val outlineColor = when {
+                                        isPinnedSample -> cs.primary
+                                        darkMapEnabled -> Color(
+                                            red = (android.graphics.Color.red(rawColorInt) * 0.8f + 255 * 0.2f) / 255f,
+                                            green = (android.graphics.Color.green(rawColorInt) * 0.8f + 255 * 0.2f) / 255f,
+                                            blue = (android.graphics.Color.blue(rawColorInt) * 0.8f + 255 * 0.2f) / 255f
+                                        )
+                                        else -> Color.White
+                                    }
+                                    val lightText = if (darkMapEnabled) Color(0xFFECF2F8) else Color.White
+                                    val darkText = Color(0xFF13191D)
+                                    val labelColor = when (markerTextMode) {
+                                        MapMarkerTextMode.LIGHT -> lightText
+                                        MapMarkerTextMode.DARK -> darkText
+                                        MapMarkerTextMode.AUTO -> {
+                                            if (ColorUtils.calculateLuminance(finalBgInt) > 0.38) darkText else lightText
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .shadow(4.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(Color(finalBgInt))
+                                            .border(
+                                                width = if (isPinnedSample) 2.5.dp else 1.8.dp,
+                                                color = outlineColor,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = formatMapValue(tempVal, minDecimals = 1, suffix = "°"),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = labelColor,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(finalBgInt))
-                                        .border(
-                                            width = if (isPinnedSample) 2.5.dp else 1.5.dp,
-                                            color = outlineColor,
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = formatMapValue(tempVal, minDecimals = 1, suffix = "°"),
-                                        fontSize = 11.sp,
-                                        lineHeight = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = labelColor,
-                                        maxLines = 1
-                                    )
-                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(bottomEnd = 10.dp),
+                                color = (if (darkMapEnabled) Color(0xFF121820) else cs.surface).copy(alpha = 0.84f),
+                                modifier = Modifier.align(Alignment.TopStart)
+                            ) {
+                                Text(
+                                    text = previewBaseLayer.shortLabel,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (darkMapEnabled) Color(0xFFDCE4EC) else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
                             }
                         }
 
@@ -7597,6 +8062,231 @@ fun SettingsScreen(
                     }
                 }
 
+                var pendingEnableSource by remember { mutableStateOf<StationSourceFilter?>(null) }
+                var showSourcesExpanded by remember { mutableStateOf(false) }
+
+                pendingEnableSource?.let { src ->
+                    SourceCalibrationWarningDialog(
+                        source = src,
+                        onConfirm = {
+                            StationIgnores.setSourceRemoved(context, src.name, false)
+                            when (src) {
+                                StationSourceFilter.RWTH -> KlimaStore.setMapRwthPhysikEnabled(context, true)
+                                StationSourceFilter.EDKA -> KlimaStore.setMapEdkaEnabled(context, true)
+                                StationSourceFilter.COMMUNITY -> KlimaStore.setMapCommunityEnabled(context, true)
+                                else -> Unit
+                            }
+                            pendingEnableSource = null
+                            sourceSettingsTick++
+                            onSourcesChanged()
+                        },
+                        onDismiss = { pendingEnableSource = null }
+                    )
+                }
+
+                // --- DATENQUELLEN & STATIONEN (kompakte Schnellansicht, auf Klick aufklappbar) ---
+                val activeSourceNames = sourceSettingsTick.let {
+                    StationSourceFilter.entries
+                        .filter { it != StationSourceFilter.ALL && !StationIgnores.isSourceRemoved(it.name) }
+                        .map { it.label }
+                }
+                val hasDefaultSources = sourceSettingsTick.let { StationIgnores.hasDefaultSources() }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSourcesExpanded = !showSourcesExpanded }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Storage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Datenquellen",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (activeSourceNames.isNotEmpty()) {
+                                        "Aktiv: ${activeSourceNames.joinToString(", ")}"
+                                    } else {
+                                        "Keine Quelle aktiviert"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showSourcesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showSourcesExpanded) "Einklappen" else "Ausklappen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showSourcesExpanded,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Standardmäßig sind Klimanetz, NRW und DWD als Datenquellen aktiv (auf der Karte ist anfangs nur Klimanetz vorausgewählt). Deaktivierte Quellen werden nirgends gelistet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                StationSourceFilter.entries.filter { it != StationSourceFilter.ALL }.forEach { source ->
+                                    val enabled = sourceSettingsTick.let { !StationIgnores.isSourceRemoved(source.name) }
+                                    val cs = MaterialTheme.colorScheme
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (enabled) cs.surfaceContainer else cs.surfaceContainerLowest,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (enabled) cs.outlineVariant.copy(alpha = 0.55f) else cs.outlineVariant.copy(alpha = 0.25f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = source.icon,
+                                                    contentDescription = null,
+                                                    tint = if (enabled) cs.primary else cs.onSurfaceVariant,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = source.label,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (enabled) cs.onSurface else cs.onSurfaceVariant
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = if (source.isDefaultEnabled) {
+                                                                cs.primaryContainer.copy(alpha = 0.7f)
+                                                            } else {
+                                                                cs.secondaryContainer.copy(alpha = 0.7f)
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = source.calibrationBadge,
+                                                                fontSize = 10.sp,
+                                                                lineHeight = 12.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (source.isDefaultEnabled) {
+                                                                    cs.onPrimaryContainer
+                                                                } else {
+                                                                    cs.onSecondaryContainer
+                                                                },
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Switch(
+                                                    checked = enabled,
+                                                    onCheckedChange = { wantEnabled ->
+                                                        if (wantEnabled && !source.isDefaultEnabled) {
+                                                            pendingEnableSource = source
+                                                        } else {
+                                                            StationIgnores.setSourceRemoved(context, source.name, !wantEnabled)
+                                                            if (wantEnabled) {
+                                                                when (source) {
+                                                                    StationSourceFilter.KLIMANETZ -> KlimaStore.setMapKlimanetzEnabled(context, true)
+                                                                    StationSourceFilter.NRW -> {
+                                                                        KlimaStore.setMapAirQualityEnabled(context, true)
+                                                                        KlimaStore.setMapPassiveNo2Enabled(context, true)
+                                                                    }
+                                                                    StationSourceFilter.DWD -> KlimaStore.setMapDwdEnabled(context, true)
+                                                                    else -> Unit
+                                                                }
+                                                            }
+                                                            sourceSettingsTick++
+                                                            onSourcesChanged()
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                            Text(
+                                                text = "Daten: ${source.dataSummary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurface
+                                            )
+                                            Text(
+                                                text = "Kalibrierung: ${source.calibrationSummary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (!hasDefaultSources) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            StationIgnores.resetSourcesToDefault(context)
+                                            KlimaStore.setMapKlimanetzEnabled(context, true)
+                                            KlimaStore.setMapAirQualityEnabled(context, false)
+                                            KlimaStore.setMapPassiveNo2Enabled(context, false)
+                                            KlimaStore.setMapDwdEnabled(context, false)
+                                            sourceSettingsTick++
+                                            onSourcesChanged()
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.RestartAlt,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Initiale Quellen wiederherstellen")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
                 Surface(
                     onClick = onOpenIgnoreSheet,
                     shape = RoundedCornerShape(18.dp),
@@ -7921,6 +8611,23 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedButton(
+                    onClick = { showResetDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Initiale Einstellungen wiederherstellen")
+                }
                         }
                         }
                     }
@@ -8172,14 +8879,15 @@ fun SettingsScreen(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text("Einstellungen zurücksetzen?") },
+            title = { Text("Initiale Einstellungen wiederherstellen?") },
             text = {
-                Text("Alle Einstellungen (Standort-Automatik, Intervall, Stationsanzahl, Mittelwert, Trends, Messwerte, Schriftgröße, Transparenz und Warnungen) werden auf die Standardwerte zurückgesetzt.")
+                Text("Alle Einstellungen inkl. Datenquellen (Klimanetz, NRW, DWD), ignorierter Stationen, Standort-Automatik, Intervall, Widgets und Warnungen werden auf die initialen Standardwerte zurückgesetzt.")
             },
             confirmButton = {
                 Button(
                     onClick = {
                         KlimaStore.resetSettingsToDefault(context)
+                        StationIgnores.refresh(context)
                         placedWidgetIds.forEach { KlimaStore.clearWidgetInstanceConfig(context, it) }
                         widgetConfig = KlimaStore.widgetConfig(context, selectedWidgetId)
                         hasCustomForSelected = false
@@ -8193,6 +8901,7 @@ fun SettingsScreen(
                         markerTextMode = KlimaStore.mapMarkerTextMode(context)
                         missingMetricMode = KlimaStore.missingMetricDisplayMode(context)
                         onMapVisualSettingsChanged()
+                        onSourcesChanged()
                         alertsEnabled = KlimaStore.isAlertsEnabled(context)
                         alertHeatEnabled = KlimaStore.isAlertHeatEnabled(context)
                         alertHeatC = KlimaStore.alertHeatThresholdC(context)
@@ -8201,6 +8910,7 @@ fun SettingsScreen(
                         alertGustEnabled = KlimaStore.isAlertGustEnabled(context)
                         alertGustMs = KlimaStore.alertGustThresholdMs(context)
                         alertResetTick++
+                        sourceSettingsTick++
                         onStationCountChanged(widgetConfig.stationCount)
                         UpdateWorker.schedule(context, replace = true)
                         scope.launch { SensorWidget.syncAndUpdateAll(context) }
@@ -8580,6 +9290,16 @@ fun InfoScreen(
                             )
 
                             ExternalLinkCard(
+                                icon = Icons.Default.Cloud,
+                                title = "Deutscher Wetterdienst (DWD Open Data & Bright Sky)",
+                                description = "Referenzstation Aachen-Orsbach (ID 15000 inkl. Bewölkung, Sichtweite & 30-Tage-Verlauf), amtliche Wetterwarnungen für Aachen sowie Pollenflug- & UV-Gefahrenindex.",
+                                urlLabel = "dwd.de · Open Data",
+                                onClick = {
+                                    openExternalUrl(DwdOrsbachApi.SOURCE_URL)
+                                }
+                            )
+
+                            ExternalLinkCard(
                                 icon = Icons.Default.Sensors,
                                 title = "RWTH Aachen (3 Stationen)",
                                 description = "Drei RWTH-Wetterstationen aus zwei Quellen, in der App gebündelt als „RWTH“: das Physikzentrum am Campus Melaten (Live-Daten, Niederschlag, Luftdruck NN & 30-Tage-Verlauf) sowie die beiden Klimageo-Stationen Aachen-Hörn und Woffelsbach-Wildenhof (Rursee), deren Werte lokal aus den 10-Minuten-Messgrafiken gelesen werden.",
@@ -8594,32 +9314,12 @@ fun InfoScreen(
                             )
 
                             ExternalLinkCard(
-                                icon = Icons.Default.Cloud,
-                                title = "Deutscher Wetterdienst (DWD Open Data & Bright Sky)",
-                                description = "Referenzstation Aachen-Orsbach (ID 15000 inkl. Bewölkung, Sichtweite & 30-Tage-Verlauf), amtliche Wetterwarnungen für Aachen sowie Pollenflug- & UV-Gefahrenindex.",
-                                urlLabel = "dwd.de · Open Data",
-                                onClick = {
-                                    openExternalUrl(DwdOrsbachApi.SOURCE_URL)
-                                }
-                            )
-
-                            ExternalLinkCard(
                                 icon = Icons.Default.FlightTakeoff,
                                 title = "Flugplatz Aachen-Merzbrück (EDKA)",
                                 description = "Automatisierte Flugplatzwetter-Daten (METAR, QNH, Temperatur, Taupunkt, 2-/10-Min-Wind, Extremböen & Querwind). Ersetzt keine offizielle Flugwetterberatung.",
                                 urlLabel = "wetter-edka.de",
                                 onClick = {
                                     openExternalUrl(EdkaApi.SOURCE_URL)
-                                }
-                            )
-
-                            ExternalLinkCard(
-                                icon = Icons.Default.Radar,
-                                title = "Regenradar-Overlay (RainViewer)",
-                                description = "Animierbares Niederschlagsradar-Overlay für die Karte (letzte ~2 Stunden in 10-Minuten-Schritten).",
-                                urlLabel = "rainviewer.com",
-                                onClick = {
-                                    openExternalUrl(RainRadarApi.SOURCE_URL)
                                 }
                             )
 

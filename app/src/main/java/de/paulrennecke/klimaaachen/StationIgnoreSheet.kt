@@ -2,15 +2,12 @@ package de.paulrennecke.klimaaachen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
@@ -61,7 +58,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
-internal data class IgnoreCandidate(val name: String, val sourceLabel: String)
+internal data class IgnoreCandidate(
+    val name: String,
+    val sourceLabel: String,
+    val sourceDeactivated: Boolean = false
+)
 
 /**
  * Lets the user disable whole stations or single measurements (e.g. for sensors with obviously wrong readings).
@@ -82,7 +83,6 @@ internal fun StationIgnoreSheet(
     var expandedName by remember { mutableStateOf(focusName) }
     var sourceFilter by remember { mutableStateOf<String?>(null) }
     var onlyIgnored by remember { mutableStateOf(false) }
-    var showSourceManager by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     // Reading the tick re-evaluates ignore state after each change
@@ -92,18 +92,26 @@ internal fun StationIgnoreSheet(
         onChanged()
     }
 
-    val removedSourceCount = tick.let { StationSourceFilter.entries.count { it != StationSourceFilter.ALL && StationIgnores.isSourceRemoved(it.name) } }
-    val anySourceRemoved = removedSourceCount > 0
-    val sourceLabels = remember(candidates) { candidates.map { it.sourceLabel }.distinct() }
-    val filtered = remember(candidates, query, sourceFilter, onlyIgnored, tick) {
+    // Active-source candidates for the regular view & source pills
+    val activeCandidates = remember(candidates) { candidates.filterNot { it.sourceDeactivated } }
+    val sourceLabels = remember(activeCandidates) { activeCandidates.map { it.sourceLabel }.distinct() }
+    val ignoredStationsCount = remember(candidates, tick) {
+        candidates.count { StationIgnores.isStationIgnored(it.name) || StationIgnores.ignoredMetrics(it.name).isNotEmpty() }
+    }
+    val filtered = remember(candidates, activeCandidates, query, sourceFilter, onlyIgnored, tick) {
         val q = query.trim().lowercase(Locale.GERMANY)
-        candidates
-            .filter { sourceFilter == null || it.sourceLabel == sourceFilter }
-            .filter {
-                !onlyIgnored || StationIgnores.isStationIgnored(it.name) || StationIgnores.ignoredMetrics(it.name).isNotEmpty()
+        val base = if (onlyIgnored) {
+            // In "Ausgeblendete", include ignored stations from deactivated sources too so users can see & manage them
+            candidates.filter {
+                StationIgnores.isStationIgnored(it.name) || StationIgnores.ignoredMetrics(it.name).isNotEmpty()
             }
+        } else {
+            activeCandidates
+        }
+        base
+            .filter { sourceFilter == null || it.sourceLabel == sourceFilter }
             .filter { q.isEmpty() || it.name.lowercase(Locale.GERMANY).contains(q) || it.sourceLabel.lowercase(Locale.GERMANY).contains(q) }
-            .sortedWith(compareBy({ it.sourceLabel }, { it.name }))
+            .sortedWith(compareBy({ it.sourceDeactivated }, { it.sourceLabel }, { it.name }))
     }
 
     LaunchedEffect(focusName) {
@@ -145,69 +153,6 @@ internal fun StationIgnoreSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant
             )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (anySourceRemoved) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showSourceManager = !showSourceManager }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (removedSourceCount > 0) "Quellen aus der App entfernen ($removedSourceCount)" else "Quellen aus der App entfernen",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            imageVector = if (showSourceManager) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = if (anySourceRemoved) cs.error else cs.onSurfaceVariant
-                        )
-                    }
-                    if (showSourceManager) {
-                        StationSourceFilter.entries.filter { it != StationSourceFilter.ALL }.forEach { source ->
-                            val removed = tick.let { StationIgnores.isSourceRemoved(source.name) }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = source.icon,
-                                    contentDescription = null,
-                                    tint = if (removed) cs.error else cs.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(source.label, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = if (removed) "Entfernt – nirgends mehr sichtbar" else "Wird angezeigt",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (removed) cs.error else cs.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = removed,
-                                    onCheckedChange = {
-                                        StationIgnores.setSourceRemoved(context, source.name, it)
-                                        changed()
-                                    }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-            }
 
             TextField(
                 value = query,
@@ -239,56 +184,53 @@ internal fun StationIgnoreSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Master toggle for everything currently listed (like "Alle" in the station list)
-                val listedNames = filtered.map { it.name }
-                val allListedIgnored = tick.let { listedNames.isNotEmpty() && listedNames.all { StationIgnores.isStationIgnored(it) } }
-                val someListedIgnored = tick.let { listedNames.any { StationIgnores.isStationIgnored(it) } }
-                val masterBg = if (allListedIgnored) cs.primaryContainer else Color.Transparent
-                val masterFg = if (allListedIgnored) cs.onPrimaryContainer else cs.primary
+                // "Alle" selects all active sources (resets sourceFilter & exits onlyIgnored)
+                val allSelected = sourceFilter == null && !onlyIgnored
+                val allBg = if (allSelected) cs.primaryContainer else Color.Transparent
+                val allFg = if (allSelected) cs.onPrimaryContainer else cs.primary
                 Row(
                     modifier = Modifier
                         .height(36.dp)
                         .clip(CircleShape)
-                        .background(masterBg)
+                        .background(allBg)
                         .border(1.5.dp, cs.primary, CircleShape)
-                        .clickable(enabled = listedNames.isNotEmpty()) {
-                            StationIgnores.setStationsIgnored(context, listedNames, !allListedIgnored)
-                            changed()
+                        .clickable {
+                            sourceFilter = null
+                            onlyIgnored = false
                         }
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = when {
-                            allListedIgnored -> Icons.Default.DoneAll
-                            someListedIgnored -> Icons.Default.Remove
-                            else -> Icons.Default.Public
-                        },
-                        contentDescription = if (allListedIgnored) "Alle wieder einblenden" else "Alle ignorieren",
-                        tint = masterFg,
+                        imageVector = Icons.Default.Public,
+                        contentDescription = "Alle Quellen auswählen",
+                        tint = allFg,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Alle (${listedNames.size})",
+                        text = "Alle (${activeCandidates.size})",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = masterFg,
+                        color = allFg,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
                 IgnoreFilterPill(
                     icon = Icons.Default.VisibilityOff,
-                    label = "",
+                    label = if (ignoredStationsCount > 0) "Ausgeblendete ($ignoredStationsCount)" else "Ausgeblendete",
                     selected = onlyIgnored,
-                    onClick = { onlyIgnored = !onlyIgnored }
+                    onClick = {
+                        onlyIgnored = !onlyIgnored
+                        if (onlyIgnored) sourceFilter = null
+                    }
                 )
                 Box(Modifier.width(1.dp).height(22.dp).background(cs.outlineVariant))
                 StationSourceFilter.entries.filter { it != StationSourceFilter.ALL && it.label in sourceLabels }.forEach { source ->
                     IgnoreFilterPill(
                         icon = source.icon,
-                        label = "${source.label} (${candidates.count { it.sourceLabel == source.label }})",
+                        label = "${source.label} (${activeCandidates.count { it.sourceLabel == source.label }})",
                         selected = sourceFilter == source.label,
                         onClick = { sourceFilter = if (sourceFilter == source.label) null else source.label }
                     )
@@ -307,6 +249,7 @@ internal fun StationIgnoreSheet(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = when {
+                            cand.sourceDeactivated -> cs.surfaceContainerHighest.copy(alpha = 0.72f)
                             stationIgnored -> cs.errorContainer.copy(alpha = 0.45f)
                             ignoredMetrics.isNotEmpty() -> cs.primaryContainer.copy(alpha = 0.40f)
                             else -> cs.surfaceContainer
@@ -319,8 +262,32 @@ internal fun StationIgnoreSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cand.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = cand.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (cand.sourceDeactivated) cs.onSurfaceVariant else cs.onSurface
+                                        )
+                                        if (cand.sourceDeactivated) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = cs.outlineVariant.copy(alpha = 0.65f)
+                                            ) {
+                                                Text(
+                                                    text = "Quelle deaktiviert",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cs.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = buildString {
                                             append(cand.sourceLabel)
@@ -329,6 +296,7 @@ internal fun StationIgnoreSheet(
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = when {
+                                            cand.sourceDeactivated -> cs.onSurfaceVariant
                                             stationIgnored -> cs.error
                                             ignoredMetrics.isNotEmpty() -> cs.primary
                                             else -> cs.onSurfaceVariant

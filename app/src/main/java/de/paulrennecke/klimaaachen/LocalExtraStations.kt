@@ -331,6 +331,9 @@ internal fun EdkaDetailSheet(
         StationExtraCard(
             title = "Flugwetter & METAR (EDKA)",
             icon = Icons.Default.FlightTakeoff,
+            infoText = "METAR ist das weltweite Standardformat für aktuelle Flugplatz-Wettermeldungen (Wind, Sicht, Wolken, Temperatur/Taupunkt und QNH-Luftdruck).",
+            infoSourceLabel = "DWD Wetterlexikon",
+            infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html",
             footer = "Stand: ${station.observedAtLocalText.ifBlank { "aktuell" }} · Quelle: wetter-edka.de (automatisch ermittelt, ersetzt keine Flugwetterberatung)."
         ) {
             if (station.metar.isNotBlank()) {
@@ -355,18 +358,24 @@ internal fun EdkaDetailSheet(
                         icon = Icons.Default.Air,
                         label = "Wind (kt)",
                         value = station.wind10MinKt?.let { "${formatNum(it, 1)} kt" } ?: "–",
-                        sub = "Querwind: ${station.crosswindKt?.let { "${formatNum(it, 1)} kt" } ?: "–"}"
+                        sub = "Querwind: ${station.crosswindKt?.let { "${formatNum(it, 1)} kt" } ?: "–"}",
+                        infoText = "In der Luftfahrt wird Wind in Knoten (kt) angegeben: 1 kt ≈ 1,85 km/h ≈ 0,51 m/s. Querwind (Crosswind) ist die Windkomponente quer zur Start- und Landebahn.",
+                        infoSourceLabel = "wetter-edka.de",
+                        infoSourceUrl = EdkaApi.SOURCE_URL
                     ),
                     StationTile(
                         icon = Icons.Default.WbTwilight,
                         label = "Sonne (UTC)",
                         value = if (station.sunriseUtc.isNotBlank()) "${station.sunriseUtc} – ${station.sunsetUtc}" else "–",
-                        sub = "QNH: ${station.qnhHpa?.let { "${formatNum(it, 0)} hPa" } ?: "–"}"
+                        sub = "QNH: ${station.qnhHpa?.let { "${formatNum(it, 0)} hPa" } ?: "–"}",
+                        infoText = "QNH ist der auf Meereshöhe (NN) reduzierte Luftdruck zur Höhenmessereinstellung in der Luftfahrt (Normaldruck ~1013 hPa). UTC liegt 1 Std. (Winter) bzw. 2 Std. (Sommer) hinter deutscher Ortszeit.",
+                        infoSourceLabel = "DWD Wetterlexikon",
+                        infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
                     )
                 )
             )
         }
-        StationIgnoreFooter(station.name)
+        StationIgnoreFooter(station.name, originalDataUrl = EdkaApi.SOURCE_URL)
     }
 }
 
@@ -868,10 +877,54 @@ internal fun RwthKlimageoDetailSheet(
 
             // Extra Klimageo-exclusive readings (Erdbodentemperatur, Luftdruck NN, Strahlungsbilanz)
             val extraTiles = buildList {
-                liveStation.soilTemp5Cm?.let { add(StationTile(Icons.Default.Grass, "Boden (5 cm)", "${formatNum(it, 1)} °C")) }
-                liveStation.soilTemp50Cm?.let { add(StationTile(Icons.Default.Grass, "Boden (50 cm)", "${formatNum(it, 1)} °C")) }
-                liveStation.pressureSeaLevel?.let { add(StationTile(Icons.Default.Speed, "Luftdruck (NN)", "${formatNum(it, 1)} hPa")) }
-                liveStation.radiationBalance?.let { add(StationTile(Icons.Default.WbSunny, "Strahlungsbilanz", "${formatNum(it, 1)} W/m²")) }
+                liveStation.soilTemp5Cm?.let {
+                    add(
+                        StationTile(
+                            Icons.Default.Grass,
+                            "Boden (5 cm)",
+                            "${formatNum(it, 1)} °C",
+                            infoText = "Erdbodentemperatur in 5 cm Tiefe – reagiert rasch auf Sonne und Frost und zeigt u. a., ob Bodenfrost herrscht oder Pflanzenwurzeln warm genug sind.",
+                            infoSourceLabel = "RWTH Klimageo",
+                            infoSourceUrl = spec.sourceUrl
+                        )
+                    )
+                }
+                liveStation.soilTemp50Cm?.let {
+                    add(
+                        StationTile(
+                            Icons.Default.Grass,
+                            "Boden (50 cm)",
+                            "${formatNum(it, 1)} °C",
+                            infoText = "Erdbodentemperatur in 50 cm Tiefe – ändert sich deutlich träger als die Luft und spiegelt längerfristige Wärme- oder Kältephasen wider.",
+                            infoSourceLabel = "RWTH Klimageo",
+                            infoSourceUrl = spec.sourceUrl
+                        )
+                    )
+                }
+                liveStation.pressureSeaLevel?.let {
+                    add(
+                        StationTile(
+                            Icons.Default.Speed,
+                            "Luftdruck (NN)",
+                            "${formatNum(it, 1)} hPa",
+                            infoText = "Auf Meereshöhe reduzierter Luftdruck (Normaldruck ~1013 hPa), direkt vergleichbar mit Wetterkarten und DWD-Referenzwerten.",
+                            infoSourceLabel = "DWD Wetterlexikon",
+                            infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
+                        )
+                    )
+                }
+                liveStation.radiationBalance?.let {
+                    add(
+                        StationTile(
+                            Icons.Default.WbSunny,
+                            "Strahlungsbilanz",
+                            "${formatNum(it, 1)} W/m²",
+                            infoText = "Differenz aus einfallender Sonnen-/Atmosphärenstrahlung und abgegebener Wärmestrahlung. Positiv tagsüber = Erwärmung der Oberfläche; negativ nachts (v. a. bei klarem Himmel) = Auskühlung.",
+                            infoSourceLabel = "DWD Wetterlexikon",
+                            infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
+                        )
+                    )
+                }
             }
             if (extraTiles.isNotEmpty()) {
                 StationExtraCard(title = "Weitere Klimageo-Messwerte", icon = Icons.Default.Sensors) {
@@ -976,7 +1029,7 @@ internal fun RwthKlimageoDetailSheet(
                 )
             }
         }
-        StationIgnoreFooter(spec.displayName)
+        StationIgnoreFooter(spec.displayName, originalDataUrl = spec.sourceUrl)
     }
 }
 
@@ -1158,6 +1211,10 @@ internal fun CommunitySensorDetailSheet(
         AachenDistricts.findDistrict(context, station.lat, station.lon)?.name
     }
 
+    val stationMapUrl = remember(station.lat, station.lon) {
+        String.format(Locale.US, "https://maps.sensor.community/#16/%.5f/%.5f", station.lat, station.lon)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1175,7 +1232,7 @@ internal fun CommunitySensorDetailSheet(
                 station.sensorTypes.takeIf { it.isNotEmpty() }?.joinToString(" + ")
             ),
             sourceLabel = "Sensor.Community",
-            sourceUrl = SensorCommunityApi.SOURCE_URL
+            sourceUrl = stationMapUrl
         )
         // Citizen science disclaimer banner
         Surface(
@@ -1214,8 +1271,32 @@ internal fun CommunitySensorDetailSheet(
         }
 
         val airTiles = buildList {
-            station.pm25?.let { add(StationTile(Icons.Default.Grain, "PM2.5", "${formatNum(it, 1)} µg/m³", "WHO-Richtwert (24 h): 15 µg/m³")) }
-            station.pm10?.let { add(StationTile(Icons.Default.Grain, "PM10", "${formatNum(it, 1)} µg/m³", "WHO-Richtwert (24 h): 45 µg/m³")) }
+            station.pm25?.let {
+                add(
+                    StationTile(
+                        Icons.Default.Grain,
+                        "PM2.5",
+                        "${formatNum(it, 1)} µg/m³",
+                        "WHO-Richtwert (24 h): 15 µg/m³",
+                        infoText = "Besonders feine Staubpartikel (≤ 2,5 µm), die tief in Lunge und Blutbahn gelangen können. WHO-Richtwert (24 h): 15 µg/m³. Hinweis: Optische DIY-Sensoren zeigen bei hoher Luftfeuchte (> 70 %) teils überhöhte Werte.",
+                        infoSourceLabel = "Umweltbundesamt · Feinstaub",
+                        infoSourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/feinstaub"
+                    )
+                )
+            }
+            station.pm10?.let {
+                add(
+                    StationTile(
+                        Icons.Default.Grain,
+                        "PM10",
+                        "${formatNum(it, 1)} µg/m³",
+                        "WHO-Richtwert (24 h): 45 µg/m³",
+                        infoText = "Feinstaubpartikel (≤ 10 µm) aus Verkehr, Reifenabrieb, Heizung und Natur. EU-Tagesgrenzwert: 50 µg/m³, WHO-Richtwert (24 h): 45 µg/m³. Bei Nebel/Feuchte können unkalibrierte Sensoren nach oben abweichen.",
+                        infoSourceLabel = "Umweltbundesamt · Feinstaub",
+                        infoSourceUrl = "https://www.umweltbundesamt.de/themen/luft/luftschadstoffe/feinstaub"
+                    )
+                )
+            }
         }
         StationExtraCard(
             title = "Feinstaub",
@@ -1232,7 +1313,7 @@ internal fun CommunitySensorDetailSheet(
                 )
             }
         }
-        StationIgnoreFooter(station.displayName)
+        StationIgnoreFooter(station.displayName, originalDataUrl = stationMapUrl)
     }
 }
 

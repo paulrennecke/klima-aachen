@@ -142,12 +142,16 @@ internal fun computeLocalOverviewSnapshot(
 /**
  * Flush 56dp Material 3 Expressive bottom cockpit pill placed between the bottom-left
  * Station List FAB and bottom-right GPS FAB. Uses zero extra vertical map space while
- * surfacing the user's immediate local climate, air quality / rain status, and 1-tap refresh.
+ * surfacing the user's immediate local value for the currently selected metric, air quality, and 1-tap refresh.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MapBottomLiveCockpit(
     stations: List<Sensor>,
+    extraStationsForMetric: List<Sensor> = emptyList(),
+    selectedMetric: MapMetric = MapMetric.TEMPERATURE,
+    useRelativeScale: Boolean = false,
+    metricStats: MapMetricStats? = null,
     stationCount: Int,
     trends: Map<String, Int>,
     hasGps: Boolean,
@@ -181,25 +185,62 @@ internal fun MapBottomLiveCockpit(
             .filter { !it.isPassiveSampler && it.lqi != null }
             .minByOrNull { KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, it.lat, it.lon) }
     }
-    val rain24h = remember(airQualityStations) {
-        airQualityStations.firstOrNull { it.rain24hSum != null }?.rain24hSum
+
+    val snapshotMetricValue = snapshot?.valueFor(selectedMetric)
+    val fallbackMetricValue = remember(snapshotMetricValue, extraStationsForMetric, referenceLocation, selectedMetric) {
+        if (snapshotMetricValue != null) {
+            null
+        } else {
+            extraStationsForMetric
+                .mapNotNull { s ->
+                    val v = selectedMetric.extractValue(s) ?: return@mapNotNull null
+                    val d = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, s.lat, s.lon)
+                    d to v
+                }
+                .minByOrNull { it.first }
+                ?.second
+        }
+    }
+    val displayValue = snapshotMetricValue ?: fallbackMetricValue
+    val isAvgValue = snapshotMetricValue != null && snapshot.isAverage
+
+    val dotColor = remember(selectedMetric, displayValue, useRelativeScale, metricStats) {
+        if (displayValue == null) {
+            composeTempColor(null)
+        } else if (!useRelativeScale && selectedMetric == MapMetric.TEMPERATURE) {
+            composeTempColor(displayValue)
+        } else {
+            val argb = if (useRelativeScale) {
+                relativeColorForMetric(selectedMetric, displayValue, metricStats)
+            } else {
+                fixedColorForMetric(selectedMetric, displayValue)
+            }
+            Color(argb)
+        }
     }
 
-    val tempDotColor = composeTempColor(snapshot?.temperature)
-    val arrow = if (snapshot?.trend != null) {
+    val arrow = if (selectedMetric == MapMetric.TEMPERATURE && snapshot?.trend != null) {
         " ${trendArrow(snapshot.trend)}"
     } else ""
-    val primaryText = if (snapshot?.temperature != null) {
-        val prefix = if (snapshot.isAverage) "Bei dir Ø " else "Bei dir "
-        "$prefix${formatNum(snapshot.temperature, 1)}°$arrow"
+
+    val primaryText = if (displayValue != null) {
+        val prefix = if (isAvgValue) "Bei dir Ø " else "Bei dir "
+        val formatted = when (selectedMetric) {
+            MapMetric.TEMPERATURE -> "${formatNum(displayValue, 1)}°$arrow"
+            MapMetric.WIND, MapMetric.GUST -> "${formatNum(displayValue, 1)} m/s"
+            MapMetric.HUMIDITY -> "${formatNum(displayValue, 0)}%"
+            MapMetric.SOLAR -> "${formatNum(displayValue, 0)} W/m²"
+            MapMetric.PM10, MapMetric.PM25, MapMetric.NO2 -> "${formatNum(displayValue, 0)} µg"
+            MapMetric.RAIN -> "${formatNum(displayValue, 1)} mm"
+            MapMetric.PRESSURE -> "${formatNum(displayValue, 0)} hPa"
+        }
+        "$prefix$formatted"
     } else {
         "Mein Aachen"
     }
 
     val subParts = buildList {
-        if (rain24h != null && rain24h >= 0.1) {
-            add("Regen ${formatNum(rain24h, 1)} mm")
-        } else if (nearestOnlineAq != null) {
+        if (nearestOnlineAq != null) {
             add("Luft ${lqiDisplayLabel(nearestOnlineAq.lqi, nearestOnlineAq.lqiText)}")
         } else if (snapshot != null) {
             if (snapshot.isAverage) add("${snapshot.selectedStations.size} Stationen")
@@ -240,7 +281,7 @@ internal fun MapBottomLiveCockpit(
                     modifier = Modifier
                         .size(9.dp)
                         .clip(CircleShape)
-                        .background(tempDotColor)
+                        .background(dotColor)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1599,8 +1640,13 @@ internal fun OverviewDashboardSheet(
                                 tint = cs.primary,
                                 modifier = Modifier.size(16.dp)
                             )
+                            val aqRainTitle = when {
+                                nearestOnlineAq != null && rainStation != null -> "Luftqualität & Niederschlag"
+                                rainStation != null -> "Niederschlag"
+                                else -> "Luftqualität"
+                            }
                             Text(
-                                text = "Luftqualität & Niederschlag",
+                                text = aqRainTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )

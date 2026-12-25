@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.1
+- **Historischer Zeitstrahl (24h / 30 Tage):** Regenradar entfernt; stattdessen lässt sich die Karte inkl. Farbverlauf, Durchschnitt und „Bei dir“-Schnellansicht über einen Zeitstrahl bis zu 24 Stunden bzw. 30 Tage zurückspulen.
+- **Datenquellen & Initial-Standards:** Kompakter, aufklappbarer Quellen-Bereich unter *Karte & App* mit Erklärungen zu Datenumfang und Kalibrierung sowie Hinweis-Dialog beim Aktivieren unkalibrierter Quellen (RWTH, EDKA, Sensor.Community). Initial sind Klimanetz, NRW und DWD aktiv (auf der Karte Klimanetz vorausgewählt), die Farbskala auf **Relativ** mit aktiviertem **Verlauf**, und ein Knopf stellt jederzeit die Initial-Einstellungen wieder her. Beim Update auf v1.3.1 werden Karte & Stil, Stations-Quellen, Skala/Verlauf und aktive Datenquellen einmalig auf diese Standards zurückgesetzt.
+- **Karten-Auswahl & Standort:** Kompaktere, visuelle Hintergrundkarten-Vorschau im Schnellmenü (inkl. Bäume & Bezirke in der Zeile *Karte & Stil*). Der eigene GPS-Standort ist immer sichtbar, der globale Pin nur im manuellen Modus – beim Verschieben werden alle berücksichtigten Stationen eingeblendet.
+- **Stationsdetails & Transparenz:** Ausklappbare Erklärtexte mit Quellen-Links für Messwerte und Luftqualität (inkl. X-Achsen-Beschriftung), direkter Link zu den Originaldaten an jeder Station, synchronisierte Messwert-Reihenfolge im Verlauf mit Vorauswahl des aktiven Karten-Messwerts sowie Entfernung der Vordeaktivierung von Sensor #12935 (PM10/PM2.5).
+- **Schnellansicht & Feinschliff:** „Bei dir“ zeigt den aktuell gewählten Karten-Messwert (Regen bleibt in „Mein Aachen“), Header-Menüs schließen offene Listen/Übersichten automatisch, bereinigte Quellen-Attribution auf der Karte und verbesserte Darstellung ausgeblendeter Stationen.
+
 ## v1.3.0
 - **Neue Datenquellen:** RWTH (Physikzentrum & Klimageo mit Live-OCR), DWD inkl. Wetterwarnungen, Pollen/UV & Regenradar, Flugplatz EDKA und Sensor.Community – mit 10 Messwerten (u. a. PM10, PM2.5, NO₂, Regen, Druck).
 - **Quellen-Auswahl:** Karte, Stationsliste und „Mein Aachen“ nutzen dieselbe Quellen-Auswahl; Quellen lassen sich komplett aus der App entfernen.

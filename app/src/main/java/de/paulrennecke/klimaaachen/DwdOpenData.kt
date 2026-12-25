@@ -1,13 +1,6 @@
 package de.paulrennecke.klimaaachen
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Point
-import android.graphics.RectF
-import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -18,17 +11,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
@@ -47,36 +36,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Overlay
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.PI
-import kotlin.math.atan
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.ln
-import kotlin.math.pow
-import kotlin.math.roundToInt
-import kotlin.math.sinh
-import kotlin.math.tan
 
 // ---------------------------------------------------------------------------
 // 1) DWD-REFERENZSTATION AACHEN-ORSBACH (ID 15000) via Bright Sky (DWD Open Data)
@@ -141,6 +112,7 @@ object DwdOrsbachApi {
     const val STATION_NAME = "DWD Aachen-Orsbach"
     const val COMPARE_KEY = "dwd:15000"
     const val SOURCE_URL = "https://www.dwd.de/DE/leistungen/klimadatendeutschland/klimadatendeutschland.html"
+    const val STATION_PAGE_URL = "https://www.dwd.de/DE/wetter/wetterundklima_vorort/nordrhein-westfalen/aachen/_node.html"
     const val BRIGHTSKY_URL = "https://brightsky.dev/"
     const val LAT = 50.7983
     const val LON = 6.02439
@@ -277,7 +249,10 @@ object DwdOrsbachApi {
                 val tsMs = runCatching { isoFmt.parse(tsStr)?.time }.getOrNull() ?: continue
                 if (tsMs > nowMs + 15L * 60L * 1000L) continue // keep observed/current, skip future MOSMIX
                 val windKmh = obj.optNullableDouble("wind_speed")
+                val gustKmh = obj.optNullableDouble("wind_gust_speed")
+                val windDir = obj.optNullableDouble("wind_direction")
                 val solarKwh = obj.optNullableDouble("solar")
+                val rainMm = obj.optNullableDouble("precipitation")
                 out.add(
                     HistoryEntry(
                         time = tsMs,
@@ -285,7 +260,10 @@ object DwdOrsbachApi {
                         humidity = obj.optNullableDouble("relative_humidity"),
                         pressure = obj.optNullableDouble("pressure_msl"),
                         windSpeed = windKmh?.let { it / 3.6 },
-                        solarRadiation = solarKwh?.let { it * 1000.0 }
+                        gust = gustKmh?.let { it / 3.6 },
+                        windDirDeg = windDir,
+                        solarRadiation = solarKwh?.let { it * 1000.0 },
+                        rainMm = rainMm
                     )
                 )
             }
@@ -313,7 +291,10 @@ object DwdOrsbachApi {
                         humidity = group.mapNotNull { it.humidity }.takeIf { it.isNotEmpty() }?.average(),
                         pressure = group.mapNotNull { it.pressure }.takeIf { it.isNotEmpty() }?.average(),
                         windSpeed = group.mapNotNull { it.windSpeed }.takeIf { it.isNotEmpty() }?.average(),
-                        solarRadiation = group.mapNotNull { it.solarRadiation }.takeIf { it.isNotEmpty() }?.average()
+                        gust = group.mapNotNull { it.gust }.maxOrNull(),
+                        windDirDeg = group.mapNotNull { it.windDirDeg }.lastOrNull(),
+                        solarRadiation = group.mapNotNull { it.solarRadiation }.takeIf { it.isNotEmpty() }?.average(),
+                        rainMm = group.mapNotNull { it.rainMm }.takeIf { it.isNotEmpty() }?.sum()
                     )
                 }
                 .also {
@@ -397,7 +378,7 @@ internal fun DwdOrsbachDetailSheet(
             name = station.name,
             subtitle = stationSubtitle(stationDistrict, distanceKm, "Station ${station.stationId}", "${station.altitudeM} m ü. NN"),
             sourceLabel = "DWD",
-            sourceUrl = DwdOrsbachApi.SOURCE_URL,
+            sourceUrl = DwdOrsbachApi.STATION_PAGE_URL,
             pinned = pinned,
             onPinnedChange = { newState ->
                 KlimaStore.setPinned(context, station.name, newState)
@@ -420,6 +401,9 @@ internal fun DwdOrsbachDetailSheet(
             title = "DWD-Zusatzwerte (SYNOP)",
             icon = Icons.Default.Cloud,
             badge = DwdOrsbachApi.conditionLabelDe(station.condition),
+            infoText = "SYNOP-Meldungen sind standardisierte, amtliche Wetterbeobachtungen des Deutschen Wetterdienstes nach internationalen WMO-Vorgaben.",
+            infoSourceLabel = "DWD Wetterlexikon",
+            infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html",
             footer = "Quelle: Deutscher Wetterdienst (DWD Open Data · Station 15000 Aachen-Orsbach) über Bright Sky API."
         ) {
             StationTileGrid(
@@ -428,7 +412,10 @@ internal fun DwdOrsbachDetailSheet(
                         icon = Icons.Default.Cloud,
                         label = "Bewölkung",
                         value = station.cloudCoverPct?.let { "$it %" } ?: "–",
-                        sub = "Sonne (1h): ${station.sunshine60Min?.let { "$it min" } ?: "–"}"
+                        sub = "Sonne (1h): ${station.sunshine60Min?.let { "$it min" } ?: "–"}",
+                        infoText = "Anteil des von Wolken bedeckten Himmels (0 % = wolkenlos, 50 % = halb bedeckt, 100 % = vollständig bedeckt). Sonnenscheindauer gibt die Minuten mit direkter Sonne in der letzten Stunde an.",
+                        infoSourceLabel = "DWD Wetterlexikon",
+                        infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
                     ),
                     StationTile(
                         icon = Icons.Default.Visibility,
@@ -436,7 +423,10 @@ internal fun DwdOrsbachDetailSheet(
                         value = station.visibilityM?.let { m ->
                             if (m >= 1000) "${formatNum(m / 1000.0, 1)} km" else "$m m"
                         } ?: "–",
-                        sub = "Regen (1h): ${station.precipitation60Mm?.let { formatNum(it, 1) + " mm" } ?: "–"}"
+                        sub = "Regen (1h): ${station.precipitation60Mm?.let { formatNum(it, 1) + " mm" } ?: "–"}",
+                        infoText = "Meteorologische Sichtweite am Boden: < 1 km entspricht Nebel, 1–4 km Dunst oder stärkerem Niederschlag, > 10 km klarer Sicht.",
+                        infoSourceLabel = "DWD Wetterlexikon",
+                        infoSourceUrl = "https://www.dwd.de/DE/service/lexikon/lexikon_node.html"
                     )
                 )
             )
@@ -451,7 +441,7 @@ internal fun DwdOrsbachDetailSheet(
             dwdOrsbachStation = station,
             detailsScrollState = detailsScrollState
         )
-        StationIgnoreFooter(station.name)
+        StationIgnoreFooter(station.name, originalDataUrl = DwdOrsbachApi.STATION_PAGE_URL)
     }
 }
 
@@ -1145,297 +1135,3 @@ internal fun DwdPollenUvOverviewCard(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 4) REGENRADAR-LAYER (RainViewer Live Radar Tiles + Playback Control)
-// ---------------------------------------------------------------------------
-
-data class RainRadarFrame(
-    val timestampSec: Long,
-    val host: String,
-    val path: String
-) {
-    fun formatLocalTime(): String {
-        val fmt = SimpleDateFormat("HH:mm", Locale.GERMANY).apply {
-            timeZone = TimeZone.getTimeZone("Europe/Berlin")
-        }
-        return fmt.format(Date(timestampSec * 1000L))
-    }
-}
-
-object RainRadarApi {
-    const val SOURCE_URL = "https://www.rainviewer.com/"
-    private const val CACHE_TTL_MS = 5L * 60L * 1000L
-
-    @Volatile
-    private var cachedFrames: List<RainRadarFrame>? = null
-
-    @Volatile
-    private var lastFetchedMs: Long = 0L
-
-    suspend fun getRadarFrames(forceRefresh: Boolean = false): List<RainRadarFrame> =
-        withContext(Dispatchers.IO) {
-            val nowMs = System.currentTimeMillis()
-            val prev = cachedFrames
-            if (!forceRefresh && prev != null && (nowMs - lastFetchedMs) < CACHE_TTL_MS) {
-                return@withContext prev
-            }
-            val body = runCatching {
-                DwdOrsbachApi.httpGetUtf8("https://api.rainviewer.com/public/weather-maps.json")
-            }.getOrNull() ?: return@withContext prev.orEmpty()
-
-            val frames = runCatching {
-                val root = JSONObject(body)
-                val host = root.optString("host", "https://tilecache.rainviewer.com")
-                val radar = root.optJSONObject("radar") ?: return@runCatching emptyList()
-                val past = radar.optJSONArray("past") ?: JSONArray()
-                val out = ArrayList<RainRadarFrame>(past.length())
-                for (i in 0 until past.length()) {
-                    val o = past.optJSONObject(i) ?: continue
-                    val ts = o.optLong("time", 0L)
-                    val path = o.optString("path", "")
-                    if (ts > 0L && path.isNotBlank()) {
-                        out.add(RainRadarFrame(timestampSec = ts, host = host, path = path))
-                    }
-                }
-                out
-            }.getOrDefault(emptyList())
-
-            if (frames.isNotEmpty()) {
-                cachedFrames = frames
-                lastFetchedMs = nowMs
-            }
-            frames.ifEmpty { prev.orEmpty() }
-        }
-
-    const val MAX_SUPPORTED_ZOOM = 7
-    const val TILE_SIZE_PX = 512
-
-    suspend fun fetchRadarTile(frame: RainRadarFrame, z: Int, x: Int, y: Int): Bitmap? =
-        withContext(Dispatchers.IO) {
-            val safeZ = z.coerceIn(1, MAX_SUPPORTED_ZOOM)
-            // Color scheme 2 (Universal Blue), smooth=1, snow=1 at 512x512 resolution
-            val url = "${frame.host}${frame.path}/$TILE_SIZE_PX/$safeZ/$x/$y/2/1_1.png"
-            runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8_000
-                    readTimeout = 10_000
-                    setRequestProperty("User-Agent", "KlimaAachenApp/1.3")
-                }
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching null
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
-        }
-
-    fun createTileSource(frame: RainRadarFrame): OnlineTileSourceBase =
-        object : OnlineTileSourceBase(
-            "RainViewer_${frame.timestampSec}",
-            1,
-            MAX_SUPPORTED_ZOOM,
-            TILE_SIZE_PX,
-            ".png",
-            arrayOf(frame.host)
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val z = MapTileIndex.getZoom(pMapTileIndex).coerceIn(1, MAX_SUPPORTED_ZOOM)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "${frame.host}${frame.path}/$TILE_SIZE_PX/$z/$x/$y/2/1_1.png"
-            }
-        }
-}
-
-/**
- * Custom RainViewer radar overlay that fetches 512x512 tiles capped at RainViewer's
- * maximum free public API zoom (z=7) and smoothly overscales them to any higher map zoom
- * (z=8..19) using exact Web-Mercator bounds, preventing RainViewer's "zoom level not supported" tile.
- */
-internal class RainRadarOverlay : Overlay() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val tileCache = object : LruCache<String, Bitmap>(72) {}
-    private val inFlight = Collections.synchronizedSet(HashSet<String>())
-    private val failedKeys = Collections.synchronizedSet(HashSet<String>())
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        alpha = 185
-    }
-    private val nwPx = Point()
-    private val sePx = Point()
-    private val dstRect = RectF()
-
-    @Volatile
-    private var activeFrame: RainRadarFrame? = null
-
-    fun update(enabled: Boolean, frame: RainRadarFrame?) {
-        isEnabled = enabled && frame != null
-        activeFrame = frame
-    }
-
-    fun clear() {
-        isEnabled = false
-        activeFrame = null
-        scope.cancel()
-        tileCache.evictAll()
-        inFlight.clear()
-        failedKeys.clear()
-    }
-
-    private fun lonToTileX(lon: Double, z: Int): Int {
-        val n = 2.0.pow(z)
-        return floor((lon + 180.0) / 360.0 * n).toInt().coerceIn(0, (1 shl z) - 1)
-    }
-
-    private fun latToTileY(lat: Double, z: Int): Int {
-        val clampedLat = lat.coerceIn(-85.0511, 85.0511)
-        val latRad = Math.toRadians(clampedLat)
-        val n = 2.0.pow(z)
-        val y = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n
-        return floor(y).toInt().coerceIn(0, (1 shl z) - 1)
-    }
-
-    private fun tileXToLon(x: Int, z: Int): Double = x.toDouble() / 2.0.pow(z) * 360.0 - 180.0
-
-    private fun tileYToLat(y: Int, z: Int): Double {
-        val n = PI - 2.0 * PI * y.toDouble() / 2.0.pow(z)
-        return Math.toDegrees(atan(sinh(n)))
-    }
-
-    override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
-        if (shadow || !isEnabled) return
-        val frame = activeFrame ?: return
-
-        val z = floor(mapView.zoomLevelDouble).toInt().coerceIn(1, RainRadarApi.MAX_SUPPORTED_ZOOM)
-        val bbox = mapView.boundingBox
-        val xMin = lonToTileX(bbox.lonWest, z)
-        val xMax = lonToTileX(bbox.lonEast, z)
-        val yMin = latToTileY(bbox.latNorth, z)
-        val yMax = latToTileY(bbox.latSouth, z)
-
-        val proj = mapView.projection
-        for (tx in xMin..xMax) {
-            for (ty in yMin..yMax) {
-                val key = "${frame.path}/$z/$tx/$ty"
-                val bmp = tileCache.get(key)
-                if (bmp != null && !bmp.isRecycled) {
-                    val latN = tileYToLat(ty, z)
-                    val latS = tileYToLat(ty + 1, z)
-                    val lonW = tileXToLon(tx, z)
-                    val lonE = tileXToLon(tx + 1, z)
-                    proj.toPixels(GeoPoint(latN, lonW), nwPx)
-                    proj.toPixels(GeoPoint(latS, lonE), sePx)
-                    dstRect.set(nwPx.x.toFloat(), nwPx.y.toFloat(), sePx.x.toFloat(), sePx.y.toFloat())
-                    canvas.drawBitmap(bmp, null, dstRect, paint)
-                } else if (!failedKeys.contains(key) && inFlight.add(key)) {
-                    scope.launch {
-                        try {
-                            val fetched = RainRadarApi.fetchRadarTile(frame, z, tx, ty)
-                            if (fetched != null) {
-                                tileCache.put(key, fetched)
-                                mapView.postInvalidate()
-                            } else {
-                                failedKeys.add(key)
-                            }
-                        } finally {
-                            inFlight.remove(key)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun RainRadarControlBar(
-    frames: List<RainRadarFrame>,
-    currentIndex: Int,
-    isPlaying: Boolean,
-    onTogglePlay: () -> Unit,
-    onSelectIndex: (Int) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (frames.isEmpty()) return
-    val safeIdx = currentIndex.coerceIn(0, frames.lastIndex)
-    val frame = frames[safeIdx]
-    val cs = MaterialTheme.colorScheme
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = cs.surfaceContainerHigh.copy(alpha = 0.95f),
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp,
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            IconButton(
-                onClick = onTogglePlay,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Radar abspielen",
-                    tint = cs.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(
-                onClick = { onSelectIndex((safeIdx - 1).coerceAtLeast(0)) },
-                enabled = safeIdx > 0,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "Zurück",
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Icons.Default.Radar, contentDescription = null, tint = Color(0xFF1E88E5), modifier = Modifier.size(13.dp))
-                    Text(
-                        text = "Radar ${frame.formatLocalTime()} Uhr",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = cs.onSurface
-                    )
-                }
-                Text(
-                    text = "RainViewer · ${safeIdx + 1}/${frames.size}",
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
-                    color = cs.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = { onSelectIndex((safeIdx + 1).coerceAtMost(frames.lastIndex)) },
-                enabled = safeIdx < frames.lastIndex,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Vor",
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            TextButton(
-                onClick = onClose,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                modifier = Modifier.height(28.dp)
-            ) {
-                Text("Aus", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}

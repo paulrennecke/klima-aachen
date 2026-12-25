@@ -113,7 +113,11 @@ internal enum class StationSourceFilter(
     val icon: ImageVector,
     val bannerTitle: String? = null,
     val bannerDesc: String? = null,
-    val bannerUrl: String? = null
+    val bannerUrl: String? = null,
+    val isDefaultEnabled: Boolean = true,
+    val calibrationBadge: String = "",
+    val dataSummary: String = "",
+    val calibrationSummary: String = ""
 ) {
     ALL("Alle", Icons.Default.Public),
     KLIMANETZ(
@@ -121,42 +125,132 @@ internal enum class StationSourceFilter(
         Icons.Default.Sensors,
         "Klimamessnetz · Stadt Aachen",
         "Städtisches Klimamessnetz & Umweltzwilling Aachen (offenedaten.aachen.de).",
-        "https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/"
+        "https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/",
+        isDefaultEnabled = true,
+        calibrationBadge = "Kommunal · gewartet",
+        dataSummary = "Rund 100 städtische Stationen mit Temperatur, Luftfeuchte, Wind, Böen, Luftdruck und Sonneneinstrahlung inkl. 24h- & 30-Tage-Verlauf.",
+        calibrationSummary = "Kommunales Messnetz der Stadt Aachen (regio iT). Regelmäßig gewartet, aber stadtnah montiert (z. B. an Laternen/Gebäuden) – ideal für Mikroklima, lokal leicht durch Sonne oder Fassaden beeinflussbar."
     ),
     NRW(
         "NRW",
         Icons.Default.Air,
         "Landesmessnetz LUQS · LANUK NRW",
         "Stündliche Klima- & Luftqualitätsdaten sowie NO₂-Passivsammler in Aachen (luftqualitaet.nrw.de).",
-        LanuvApi.SOURCE_URL
-    ),
-    RWTH(
-        "RWTH",
-        Icons.Default.Sensors,
-        "RWTH Aachen · Physik & Klimageo",
-        "Physikzentrum (Campus Melaten) sowie Klimamessstationen Aachen-Hörn & Wildenhof (Rursee).",
-        RwthPhysikApi.SOURCE_URL
+        LanuvApi.SOURCE_URL,
+        isDefaultEnabled = true,
+        calibrationBadge = "Amtlich · EU/DIN-genormt",
+        dataSummary = "Amtliche Luftqualität (LQI, NO₂, PM10, O₃, NO), Niederschlag sowie Temperatur, Luftfeuchte, Wind, Luftdruck & Strahlung (Burtscheid, Wilhelmstraße) plus NO₂-Passivsammler.",
+        calibrationSummary = "Amtliches Landesmessnetz (LUQS NRW), nach strengen EU- und DIN-Normen kalibriert und qualitätsgesichert – höchste Messverlässlichkeit."
     ),
     DWD(
         "DWD",
         Icons.Default.Cloud,
         "Deutscher Wetterdienst (DWD Open Data)",
         "Offizielle Referenzstation Aachen-Orsbach (ID 15000) über Bright Sky API.",
-        DwdOrsbachApi.SOURCE_URL
+        DwdOrsbachApi.SOURCE_URL,
+        isDefaultEnabled = true,
+        calibrationBadge = "Amtlich · WMO-Standard",
+        dataSummary = "Temperatur, Taupunkt, Luftfeuchte, Luftdruck (NN), Wind, Böen, Niederschlag, Bewölkung, Sichtweite und Sonne sowie Wetterwarnungen, Pollen & UV.",
+        calibrationSummary = "Offizielle Referenzstation des Deutschen Wetterdienstes (Aachen-Orsbach, ID 15000) nach internationalen WMO-Normen – höchste Genauigkeit und Normierung."
+    ),
+    RWTH(
+        "RWTH",
+        Icons.Default.Sensors,
+        "RWTH Aachen · Physik & Klimageo",
+        "Physikzentrum (Campus Melaten) sowie Klimamessstationen Aachen-Hörn & Wildenhof (Rursee).",
+        RwthPhysikApi.SOURCE_URL,
+        isDefaultEnabled = false,
+        calibrationBadge = "Universität · Forschung",
+        dataSummary = "Physikzentrum (Melaten: Temp., Feuchte, Wind, Luftdruck NN, Niederschlag & 30-Tage-Verlauf) sowie Klimageo Aachen-Hörn & Wildenhof (inkl. Bodentemperatur & Strahlungsbilanz).",
+        calibrationSummary = "Wissenschaftliche Universitätsstationen (gut betreut, aber keine amtlichen DWD-Referenzstandorte). Die Klimageo-Livewerte werden automatisch per Texterkennung (OCR) aus 10-Minuten-Grafiken ausgelesen."
     ),
     EDKA(
         "EDKA",
         Icons.Default.FlightTakeoff,
         "Flugplatz Aachen-Merzbrück (EDKA)",
         "Automatisierte Flugplatzwetter-Daten (METAR, QNH, Wind & Böen · wetter-edka.de).",
-        EdkaApi.SOURCE_URL
+        EdkaApi.SOURCE_URL,
+        isDefaultEnabled = false,
+        calibrationBadge = "Luftfahrt · lokal",
+        dataSummary = "Automatisierte Flugplatzwetter-Daten (METAR, Temperatur, Taupunkt, QNH-Luftdruck, 2-/10-Min-Wind, Extremböen & Querwind).",
+        calibrationSummary = "Nach Luftfahrt-Vorgaben kalibrierte Flugwetterstation außerhalb Aachens (Merzbrück); die Luftfeuchte wird rechnerisch aus Temperatur und Taupunkt geschätzt. Ersetzt keine Flugwetterberatung."
     ),
     COMMUNITY(
         "Community",
         Icons.Default.Groups,
         "Sensor.Community · Bürgerdaten",
         "Private Feinstaub- & Klimasensoren im Umkreis (8 km) – nicht amtlich kalibriert.",
-        SensorCommunityApi.SOURCE_URL
+        SensorCommunityApi.SOURCE_URL,
+        isDefaultEnabled = false,
+        calibrationBadge = "Bürgerdaten · unkalibriert",
+        dataSummary = "Private Citizen-Science-Sensoren im 8-km-Umkreis mit Feinstaub (PM2.5, PM10) sowie teilweise Temperatur, Luftfeuchte und Luftdruck.",
+        calibrationSummary = "Nicht amtlich kalibriert oder genormt. Je nach DIY-Sensortyp (z. B. SDS011, BME280), Montageort (Sonne/Hauswand) und hoher Luftfeuchtigkeit können Messwerte deutlich von Referenzstationen abweichen."
+    )
+}
+
+@Composable
+internal fun SourceCalibrationWarningDialog(
+    source: StationSourceFilter,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = source.icon,
+                contentDescription = null,
+                tint = cs.primary
+            )
+        },
+        title = { Text("Quelle „${source.label}“ aktivieren?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Bitte beachte: Zusätzliche Datenquellen binden verschiedenste Sensoren aus unterschiedlichen Quellen ein, die teilweise nicht amtlich kalibriert, gewartet oder nach einheitlichen Standards genormt sind. Messwerte können je nach Sensortyp, Aufstellort und Witterung deutlich abweichen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${source.label} · ${source.calibrationBadge}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.primary
+                        )
+                        Text(
+                            text = source.dataSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurface
+                        )
+                        Text(
+                            text = source.calibrationSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("Trotzdem aktivieren")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        }
     )
 }
 
