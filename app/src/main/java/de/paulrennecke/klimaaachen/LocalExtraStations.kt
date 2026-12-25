@@ -20,6 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Grass
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.FlightTakeoff
@@ -298,76 +302,21 @@ internal fun EdkaDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, EdkaApi.SOURCE_URL.toUri()).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        },
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("EDKA", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "wetter-edka.de öffnen", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                        }
-                    }
-                    FilledTonalIconToggleButton(
-                        checked = pinned,
-                        onCheckedChange = { newState ->
-                            KlimaStore.setPinned(context, station.name, newState)
-                            pinned = newState
-                            onPinnedChanged(station.name, newState)
-                        },
-                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.onSurfaceVariant,
-                            checkedContainerColor = cs.primaryContainer,
-                            checkedContentColor = cs.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                        )
-                    }
-                }
-            }
-            Text(
-                text = "Würselen / Merzbrück · ${String.format(Locale.GERMANY, "%.1f", distanceKm)} km · ${station.altitudeM} m ü. NN · RWY 07/25",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant
-            )
+        val stationDistrict = remember(station.lat, station.lon) {
+            AachenDistricts.findDistrict(context, station.lat, station.lon)?.name
         }
-
+        StationDetailHeader(
+            name = station.name,
+            subtitle = stationSubtitle(stationDistrict, distanceKm, "${station.altitudeM} m ü. NN", "RWY 07/25"),
+            sourceLabel = "EDKA",
+            sourceUrl = EdkaApi.SOURCE_URL,
+            pinned = pinned,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, station.name, newState)
+                pinned = newState
+                onPinnedChanged(station.name, newState)
+            }
+        )
         StationClimateCardsSection(
             station = climateSensor,
             allStations = allStations,
@@ -379,89 +328,45 @@ internal fun EdkaDetailSheet(
         )
 
         // Aviation METAR & Runway Wind Card
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cs.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
+        StationExtraCard(
+            title = "Flugwetter & METAR (EDKA)",
+            icon = Icons.Default.FlightTakeoff,
+            footer = "Stand: ${station.observedAtLocalText.ifBlank { "aktuell" }} · Quelle: wetter-edka.de (automatisch ermittelt, ersetzt keine Flugwetterberatung)."
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            if (station.metar.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.FlightTakeoff, contentDescription = null, tint = Color(EdkaApi.BADGE_COLOR), modifier = Modifier.size(16.dp))
                     Text(
-                        text = "Flugwetter & METAR (EDKA)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        text = station.metar,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = cs.onSurface,
+                        modifier = Modifier.padding(10.dp)
                     )
                 }
-                if (station.metar.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = station.metar,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
-                            color = cs.onSurface,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(shape = RoundedCornerShape(14.dp), color = cs.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Wind (kt)", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            Text(
-                                text = station.wind10MinKt?.let { "${formatNum(it, 1)} kt" } ?: "–",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Querwind: ${station.crosswindKt?.let { "${formatNum(it, 1)} kt" } ?: "–"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Surface(shape = RoundedCornerShape(14.dp), color = cs.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.WbTwilight, contentDescription = null, tint = cs.primary, modifier = Modifier.size(12.dp))
-                                Text("Sonne (UTC)", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            }
-                            Text(
-                                text = if (station.sunriseUtc.isNotBlank()) "${station.sunriseUtc} – ${station.sunsetUtc}" else "–",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "QNH: ${station.qnhHpa?.let { "${formatNum(it, 0)} hPa" } ?: "–"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "Stand: ${station.observedAtLocalText.ifBlank { "aktuell" }} · Quelle: wetter-edka.de (automatisch ermittelt, ersetzt keine Flugwetterberatung).",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
             }
+            StationTileGrid(
+                listOf(
+                    StationTile(
+                        icon = Icons.Default.Air,
+                        label = "Wind (kt)",
+                        value = station.wind10MinKt?.let { "${formatNum(it, 1)} kt" } ?: "–",
+                        sub = "Querwind: ${station.crosswindKt?.let { "${formatNum(it, 1)} kt" } ?: "–"}"
+                    ),
+                    StationTile(
+                        icon = Icons.Default.WbTwilight,
+                        label = "Sonne (UTC)",
+                        value = if (station.sunriseUtc.isNotBlank()) "${station.sunriseUtc} – ${station.sunsetUtc}" else "–",
+                        sub = "QNH: ${station.qnhHpa?.let { "${formatNum(it, 0)} hPa" } ?: "–"}"
+                    )
+                )
+            )
         }
+        StationIgnoreFooter(station.name)
     }
 }
 
@@ -934,73 +839,21 @@ internal fun RwthKlimageoDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = spec.displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, spec.sourceUrl.toUri()).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        },
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("Klimageo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "klimageo.rwth-aachen.de öffnen", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                        }
-                    }
-                    FilledTonalIconToggleButton(
-                        checked = pinned,
-                        onCheckedChange = { newState ->
-                            KlimaStore.setPinned(context, spec.displayName, newState)
-                            pinned = newState
-                            onPinnedChanged(spec.displayName, newState)
-                        },
-                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.onSurfaceVariant,
-                            checkedContainerColor = cs.primaryContainer,
-                            checkedContentColor = cs.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                        )
-                    }
-                }
-            }
-            Text(
-                text = "${spec.subtitlePlace} · ${formatNum(distanceKm, 1)} km · ${spec.altitudeM} m ü. NN · RWTH Klimageo",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant
-            )
+        val klimageoDistrict = remember(spec) {
+            AachenDistricts.findDistrict(context, spec.lat, spec.lon)?.name
         }
-
+        StationDetailHeader(
+            name = spec.displayName,
+            subtitle = stationSubtitle(klimageoDistrict, distanceKm, spec.subtitlePlace, "${spec.altitudeM} m ü. NN"),
+            sourceLabel = "Klimageo",
+            sourceUrl = spec.sourceUrl,
+            pinned = pinned,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, spec.displayName, newState)
+                pinned = newState
+                onPinnedChanged(spec.displayName, newState)
+            }
+        )
         // Standard climate & wind cards populated via live OCR extraction from the 10-min chart!
         if (liveStation.hasAnyReading) {
             StationClimateCardsSection(
@@ -1014,56 +867,23 @@ internal fun RwthKlimageoDetailSheet(
             )
 
             // Extra Klimageo-exclusive readings (Erdbodentemperatur, Luftdruck NN, Strahlungsbilanz)
-            val extraCards = buildList {
-                liveStation.soilTemp5Cm?.let { add("Boden (5 cm)" to "${formatNum(it, 1)} °C") }
-                liveStation.soilTemp50Cm?.let { add("Boden (50 cm)" to "${formatNum(it, 1)} °C") }
-                liveStation.pressureSeaLevel?.let { add("Luftdruck (NN)" to "${formatNum(it, 1)} hPa") }
-                liveStation.radiationBalance?.let { add("Strahlungsbilanz" to "${formatNum(it, 1)} W/m²") }
+            val extraTiles = buildList {
+                liveStation.soilTemp5Cm?.let { add(StationTile(Icons.Default.Grass, "Boden (5 cm)", "${formatNum(it, 1)} °C")) }
+                liveStation.soilTemp50Cm?.let { add(StationTile(Icons.Default.Grass, "Boden (50 cm)", "${formatNum(it, 1)} °C")) }
+                liveStation.pressureSeaLevel?.let { add(StationTile(Icons.Default.Speed, "Luftdruck (NN)", "${formatNum(it, 1)} hPa")) }
+                liveStation.radiationBalance?.let { add(StationTile(Icons.Default.WbSunny, "Strahlungsbilanz", "${formatNum(it, 1)} W/m²")) }
             }
-            if (extraCards.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Weitere Klimageo-Messwerte",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        extraCards.chunked(2).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                pair.forEach { (label, value) ->
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = cs.surfaceContainerHigh,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
+            if (extraTiles.isNotEmpty()) {
+                StationExtraCard(title = "Weitere Klimageo-Messwerte", icon = Icons.Default.Sensors) {
+                    StationTileGrid(extraTiles)
                 }
-            }
-        }
+            }        }
 
         // Original 10-min RWTH Klimageo PNG charts (Aktuell / Verlauf / Langzeit)
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = cs.surfaceContainerLow,
+            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1156,6 +976,7 @@ internal fun RwthKlimageoDetailSheet(
                 )
             }
         }
+        StationIgnoreFooter(spec.displayName)
     }
 }
 
@@ -1177,7 +998,7 @@ data class CommunitySensorStation(
     val pressureHpa: Double?
 ) {
     val displayName: String
-        get() = "Sensor.Community #$locationId"
+        get() = "Sensor #$locationId"
 
     fun toClimateSensor(
         referenceLat: Double = 50.7753,
@@ -1325,7 +1146,8 @@ internal fun SubtleCommunityPill(modifier: Modifier = Modifier) {
 @Composable
 internal fun CommunitySensorDetailSheet(
     station: CommunitySensorStation,
-    referenceLocation: GeoPoint
+    referenceLocation: GeoPoint,
+    allStations: List<Sensor> = emptyList()
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -1345,51 +1167,16 @@ internal fun CommunitySensorDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = station.displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val sub = buildString {
-                    if (!district.isNullOrBlank()) append("$district · ")
-                    append("${formatNum(distKm, 1)} km")
-                    if (station.sensorTypes.isNotEmpty()) append(" · ${station.sensorTypes.joinToString(" + ")}")
-                }
-                Text(text = sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            }
-            Surface(
-                onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, SensorCommunityApi.SOURCE_URL.toUri()).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
-                },
-                shape = CircleShape,
-                color = cs.surfaceContainerHigh,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Sensor.Community", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "sensor.community öffnen", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                }
-            }
-        }
-
+        StationDetailHeader(
+            name = station.displayName,
+            subtitle = stationSubtitle(
+                district,
+                distKm,
+                station.sensorTypes.takeIf { it.isNotEmpty() }?.joinToString(" + ")
+            ),
+            sourceLabel = "Sensor.Community",
+            sourceUrl = SensorCommunityApi.SOURCE_URL
+        )
         // Citizen science disclaimer banner
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -1410,366 +1197,47 @@ internal fun CommunitySensorDetailSheet(
             }
         }
 
-        // Readings Grid
-        val items = buildList {
-            station.pm25?.let { add("Feinstaub PM2.5" to "${formatNum(it, 1)} µg/m³") }
-            station.pm10?.let { add("Feinstaub PM10" to "${formatNum(it, 1)} µg/m³") }
-            station.temperature?.let { add("Temperatur" to "${formatNum(it, 1)} °C") }
-            station.humidity?.let { add("Luftfeuchte" to "${formatNum(it, 0)} %") }
-            station.pressureHpa?.let { add("Luftdruck (NN)" to "${formatNum(it, 1)} hPa") }
-        }
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cs.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { (label, value) ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = cs.surfaceContainerHigh,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                Text(
-                    text = "Zeitstempel (UTC): ${station.timestampUtc} · Quelle: data.sensor.community (ODbL)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
+        // Standard climate cards when the sensor also measures temperature / humidity
+        if (station.temperature != null || station.humidity != null) {
+            val sensor = remember(station, referenceLocation) {
+                station.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
             }
+            StationClimateCardsSection(
+                station = sensor,
+                allStations = allStations,
+                stationTrend = null,
+                isStale = false,
+                showGustColumn = false,
+                showWindCard = false,
+                climateSourceLabel = "Sensor.Community"
+            )
         }
-    }
-}
 
-// ---------------------------------------------------------------------------
-// 4) METEO AACHEN – REGIONALE PRIVATSTATIONEN (StädteRegion & Eifel)
-// ---------------------------------------------------------------------------
-
-data class MeteoAachenStation(
-    val name: String,
-    val subLabel: String,
-    val lat: Double,
-    val lon: Double,
-    val morningTempC: Double?,
-    val note: String?,
-    val recentDays: List<Pair<String, String>>,
-    val stationUrl: String?
-) {
-    val fullName: String
-        get() = if (subLabel.isNotBlank()) "$name ($subLabel)" else name
-}
-
-data class MeteoAachenReport(
-    val reportTitle: String,
-    val reportMeta: String,
-    val reportUrl: String,
-    val stations: List<MeteoAachenStation>
-)
-
-object MeteoAachenApi {
-    const val SOURCE_URL = "https://www.meteoaachen.de/"
-    const val BADGE_COLOR = 0xFF6A1B9A.toInt() // Regional Purple
-    private const val CACHE_TTL_MS = 20L * 60L * 1000L
-
-    @Volatile
-    private var cachedReport: MeteoAachenReport? = null
-
-    @Volatile
-    private var lastFetchedMs: Long = 0L
-
-    // Known coordinates for the regional stations published in Meteo Aachen's "Frühwerte aus der Region"
-    private val knownCoords: Map<String, Pair<Double, Double>> = mapOf(
-        "aachen-forst" to (50.7618 to 6.1279),
-        "stolberg" to (50.7797 to 6.2355),
-        "linnich" to (50.9708 to 6.2981),
-        "roetgen" to (50.6486 to 6.1972),
-        "vossenack" to (50.6744 to 6.3489),
-        "gemünd" to (50.5747 to 6.4981),
-        "monschau" to (50.5535 to 6.2392),
-        "lammersdorf" to (50.6414 to 6.2869),
-        "mützenich" to (50.5625 to 6.2158),
-        "rescheid" to (50.4533 to 6.4044)
-    )
-
-    suspend fun getReport(forceRefresh: Boolean = false): MeteoAachenReport? =
-        withContext(Dispatchers.IO) {
-            val nowMs = System.currentTimeMillis()
-            val prev = cachedReport
-            if (!forceRefresh && prev != null && (nowMs - lastFetchedMs) < CACHE_TTL_MS) {
-                return@withContext prev
-            }
-            val html = runCatching { DwdOrsbachApi.httpGetUtf8(SOURCE_URL) }.getOrNull()
-                ?: return@withContext prev
-
-            val parsed = runCatching {
-                val titleMatch = Regex("""<h1[^>]*id="tag-t"[^>]*><a href="([^"]+)">([^<]+)</a></h1>""").find(html)
-                val relLink = titleMatch?.groupValues?.get(1).orEmpty()
-                val reportTitle = titleMatch?.groupValues?.get(2)?.trim().orEmpty()
-                val reportUrl = if (relLink.startsWith("http")) relLink else "$SOURCE_URL$relLink"
-                val metaMatch = Regex("""<div class="hs-kopf">[\s\S]*?<p>([^<]+)</p>""").find(html)
-                val reportMeta = metaMatch?.groupValues?.get(1)?.trim().orEmpty()
-
-                val hsSection = Regex("""<section class="hs"[\s\S]*?</section>""").find(html)?.value.orEmpty()
-                val stations = mutableListOf<MeteoAachenStation>()
-                Regex("""<li class="st"[\s\S]*?</li>\s*(?=<li|</ol>)""").findAll(hsSection).forEach { m ->
-                    val block = m.value
-                    val nameMatch = Regex("""<span class="ort"><b>([^<]+)</b><small>([\s\S]*?)</small></span>""").find(block)
-                        ?: return@forEach
-                    val name = nameMatch.groupValues[1].trim()
-                    val smallRaw = nameMatch.groupValues[2]
-                    val note = Regex("""<i[^>]*>([^<]+)</i>""").find(smallRaw)?.groupValues?.get(1)?.trim()
-                    val subClean = smallRaw
-                        .replace(Regex("""<i[\s\S]*?</i>"""), "")
-                        .replace(Regex("""<[^>]+>"""), "")
-                        .replace("·", "")
-                        .trim()
-                    val tempRaw = Regex("""<span class="w">(-?[\d.,]+)""").find(block)?.groupValues?.get(1)
-                    val tempC = tempRaw?.replace(",", ".")?.toDoubleOrNull()
-
-                    val days = Regex("""<li><span>([^<]+)</span><b>([^<]+)</b></li>""")
-                        .findAll(block)
-                        .map { it.groupValues[1].trim() to it.groupValues[2].trim() }
-                        .toList()
-                    val stUrl = Regex("""<a href="([^"]+)"[^>]*>Zur Station</a>""").find(block)?.groupValues?.get(1)
-
-                    val coords = knownCoords[name.lowercase(Locale.GERMANY)] ?: (50.76 to 6.15)
-                    stations.add(
-                        MeteoAachenStation(
-                            name = name,
-                            subLabel = subClean,
-                            lat = coords.first,
-                            lon = coords.second,
-                            morningTempC = tempC,
-                            note = note,
-                            recentDays = days,
-                            stationUrl = stUrl
-                        )
-                    )
-                }
-
-                if (stations.isEmpty()) return@runCatching null
-                MeteoAachenReport(
-                    reportTitle = reportTitle,
-                    reportMeta = reportMeta,
-                    reportUrl = reportUrl.ifBlank { SOURCE_URL },
-                    stations = stations
-                )
-            }.getOrNull() ?: return@withContext prev
-
-            cachedReport = parsed
-            lastFetchedMs = nowMs
-            parsed
+        val airTiles = buildList {
+            station.pm25?.let { add(StationTile(Icons.Default.Grain, "PM2.5", "${formatNum(it, 1)} µg/m³", "WHO-Richtwert (24 h): 15 µg/m³")) }
+            station.pm10?.let { add(StationTile(Icons.Default.Grain, "PM10", "${formatNum(it, 1)} µg/m³", "WHO-Richtwert (24 h): 45 µg/m³")) }
         }
-}
-
-@Composable
-internal fun SubtleMeteoPill(modifier: Modifier = Modifier) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val pillColor = if (isDark) Color(0xFFCE93D8) else Color(MeteoAachenApi.BADGE_COLOR)
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = pillColor.copy(alpha = 0.16f),
-        border = BorderStroke(0.8.dp, pillColor.copy(alpha = 0.55f)),
-        modifier = modifier
-    ) {
-        Text(
-            text = "Region",
-            fontSize = 9.sp,
-            lineHeight = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = pillColor,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-        )
-    }
-}
-
-@Composable
-internal fun MeteoAachenDetailSheet(
-    station: MeteoAachenStation,
-    report: MeteoAachenReport?,
-    referenceLocation: GeoPoint
-) {
-    val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
-    val distKm = remember(station, referenceLocation) {
-        KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, station.lat, station.lon)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        StationExtraCard(
+            title = "Feinstaub",
+            icon = Icons.Default.Grain,
+            footer = "Zeitstempel (UTC): ${station.timestampUtc} · Quelle: data.sensor.community (ODbL)"
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            if (airTiles.isNotEmpty()) {
+                StationTileGrid(airTiles)
+            } else {
                 Text(
-                    text = station.fullName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Regionale Privatstation · ${formatNum(distKm, 1)} km · Meteo Aachen",
+                    text = "Dieser Sensor liefert aktuell keine Feinstaubwerte.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant
                 )
             }
-            Surface(
-                onClick = {
-                    val target = station.stationUrl ?: report?.reportUrl ?: MeteoAachenApi.SOURCE_URL
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, target.toUri()).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
-                },
-                shape = CircleShape,
-                color = cs.surfaceContainerHigh,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Meteo AC", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "meteoaachen.de öffnen", tint = cs.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                }
-            }
         }
-
-        // Morning reading card
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cs.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Frühwert (Tagesbericht)", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = station.morningTempC?.let { "${formatNum(it, 1)} °C" } ?: "–",
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = composeTempColor(station.morningTempC)
-                    )
-                    if (!station.note.isNullOrBlank()) {
-                        Surface(shape = CircleShape, color = cs.secondaryContainer) {
-                            Text(
-                                text = station.note,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                if (!report?.reportMeta.isNullOrBlank()) {
-                    Text(
-                        text = report!!.reportMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        if (station.recentDays.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = cs.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Frühwerte der letzten Tage",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    station.recentDays.forEach { (dayLabel, valText) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(dayLabel, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                            Text(valText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!report?.reportTitle.isNullOrBlank()) {
-            Surface(
-                onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, report!!.reportUrl.toUri()).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                color = cs.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Täglicher Wetterbericht (Willy Küches)", style = MaterialTheme.typography.labelSmall, color = cs.primary)
-                        Text(report!!.reportTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
+        StationIgnoreFooter(station.displayName)
     }
 }
 
 // ---------------------------------------------------------------------------
-// 5) COMPACT MAP MARKER DRAWABLES (RWTH Hörn, Sensor.Community, Meteo Aachen)
+// 4) COMPACT MAP MARKER DRAWABLES (RWTH Hörn, Sensor.Community)
 // ---------------------------------------------------------------------------
 
 internal fun createCompactPillMarkerDrawable(

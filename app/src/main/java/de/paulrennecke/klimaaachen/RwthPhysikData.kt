@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Umbrella
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Speed
@@ -347,93 +348,18 @@ internal fun RwthPhysikDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header matching StationDetails & AirQualityDetailSheet + RWTH source link + Pin toggle
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, RwthPhysikApi.SOURCE_URL.toUri()).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        },
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "RWTH",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurfaceVariant
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "wetterstation.physik.rwth-aachen.de öffnen",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                    FilledTonalIconToggleButton(
-                        checked = pinned,
-                        onCheckedChange = { newState ->
-                            KlimaStore.setPinned(context, station.name, newState)
-                            pinned = newState
-                            onPinnedChanged(station.name, newState)
-                        },
-                        shapes = IconButtonDefaults.toggleableShapes(),
-                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.onSurfaceVariant,
-                            checkedContainerColor = cs.primaryContainer,
-                            checkedContentColor = cs.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                        )
-                    }
-                }
+        StationDetailHeader(
+            name = station.name,
+            subtitle = stationSubtitle(stationDistrict, distanceKm, "Campus Melaten", "${station.altitudeM} m ü. NN"),
+            sourceLabel = "RWTH",
+            sourceUrl = RwthPhysikApi.SOURCE_URL,
+            pinned = pinned,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, station.name, newState)
+                pinned = newState
+                onPinnedChanged(station.name, newState)
             }
-
-            val subtitleLine = buildString {
-                if (!stationDistrict.isNullOrBlank()) append("$stationDistrict · ")
-                append("${String.format(Locale.GERMANY, "%.1f", distanceKm)} km entfernt · Campus Melaten · ${station.altitudeM} m ü. NN")
-            }
-            Text(
-                text = subtitleLine,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant
-            )
-        }
-
+        )
         // Standard climate & wind cards identical to Klimanetz & LANUK NRW
         StationClimateCardsSection(
             station = climateSensor,
@@ -446,117 +372,30 @@ internal fun RwthPhysikDetailSheet(
         )
 
         // Extra measurements unique to RWTH Physikzentrum: live rainfall, rain intensity & sea-level pressure
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cs.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
+        StationExtraCard(
+            title = "Niederschlag & Luftdruck (NN)",
+            icon = Icons.Default.Umbrella,
+            footer = station.observedAtText.takeIf { it.isNotBlank() }
+                ?.let { "Stand: $it · Quelle: wetterstation.physik.rwth-aachen.de" }
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Niederschlag & Luftdruck (NN)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(11.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.WaterDrop,
-                                    contentDescription = null,
-                                    tint = Color(0xFF1E88E5),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Niederschlag",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = station.rainCurrentMm?.let {
-                                    "${String.format(Locale.GERMANY, "%.1f", it)} mm"
-                                } ?: "–",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = "Intensität: ${station.rainIntensityMmH?.let { String.format(Locale.GERMANY, "%.1f", it) } ?: "–"} mm/h",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(11.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Speed,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Luftdruck (NN)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = station.pressureSeaLevel?.let {
-                                    "${String.format(Locale.GERMANY, "%.1f", it)} hPa"
-                                } ?: "–",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = "Lokal (${station.altitudeM} m): ${station.pressureLocal?.let { String.format(Locale.GERMANY, "%.1f", it) } ?: "–"} hPa",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (station.observedAtText.isNotBlank()) {
-                    Text(
-                        text = "Stand: ${station.observedAtText} · Quelle: wetterstation.physik.rwth-aachen.de",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
+            StationTileGrid(
+                listOf(
+                    StationTile(
+                        icon = Icons.Default.WaterDrop,
+                        label = "Niederschlag",
+                        value = station.rainCurrentMm?.let { "${formatNum(it, 1)} mm" } ?: "–",
+                        sub = "Intensität: ${station.rainIntensityMmH?.let { formatNum(it, 1) } ?: "–"} mm/h",
+                        iconTint = Color(0xFF1E88E5)
+                    ),
+                    StationTile(
+                        icon = Icons.Default.Speed,
+                        label = "Luftdruck (NN)",
+                        value = station.pressureSeaLevel?.let { "${formatNum(it, 1)} hPa" } ?: "–",
+                        sub = "Lokal (${station.altitudeM} m): ${station.pressureLocal?.let { formatNum(it, 1) } ?: "–"} hPa"
                     )
-                }
-            }
+                )
+            )
         }
-
         // Full 24h & 30d interactive history + multi-station comparison chart
         StationClimateHistoryCompareCard(
             primaryKey = station.compareKey,
@@ -568,5 +407,6 @@ internal fun RwthPhysikDetailSheet(
             dwdOrsbachStation = dwdOrsbachStation,
             detailsScrollState = detailsScrollState
         )
+        StationIgnoreFooter(station.name)
     }
 }

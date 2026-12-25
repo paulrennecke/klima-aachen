@@ -24,7 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Umbrella
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.WaterDrop
@@ -43,6 +52,7 @@ import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +67,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 // --- Open Data Stadt Aachen WMS Tile Sources ---
 
@@ -535,7 +546,30 @@ internal fun AirQualityDetailSheet(
     var selectedChartMetric by remember(station.key) {
         mutableStateOf(LanuvMetricType.NO2)
     }
-
+    var compareStations by remember(station.key) { mutableStateOf<List<LanuvAirQualityStation>>(emptyList()) }
+    var showCompareDialog by remember { mutableStateOf(false) }
+    val compareHistories = remember(station.key) {
+        mutableStateMapOf<String, Map<LanuvMetricType, List<LanuvHourlyPoint>>>()
+    }
+    val compareCandidates = remember(station.key, allAirQualityStations) {
+        allAirQualityStations
+            .filter { it.key != station.key && it.isPassiveSampler == station.isPassiveSampler }
+            .sortedBy { it.name }
+    }
+    LaunchedEffect(compareStations, selectedRange) {
+        compareStations.forEach { other ->
+            val cacheKey = "${other.key}|${selectedRange.name}"
+            if (cacheKey !in compareHistories) {
+                launch {
+                    compareHistories[cacheKey] = if (selectedRange == LanuvTimeRange.HOURS_24 && !other.isPassiveSampler) {
+                        other.hourlyHistory
+                    } else {
+                        runCatching { LanuvApi.getHistory(other, selectedRange) }.getOrDefault(emptyMap())
+                    }
+                }
+            }
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -545,95 +579,24 @@ internal fun AirQualityDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Unified Station Header matching normal StationDetails + subtle clickable LANUK NRW badge
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, LanuvApi.SOURCE_URL.toUri()).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        },
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "LANUK NRW",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurfaceVariant
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "luftqualitaet.nrw.de öffnen",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                    if (station.hasClimateData) {
-                        FilledTonalIconToggleButton(
-                            checked = pinned,
-                            onCheckedChange = { newState ->
-                                KlimaStore.setPinned(context, station.name, newState)
-                                pinned = newState
-                                onPinnedChanged(station.name, newState)
-                            },
-                            shapes = IconButtonDefaults.toggleableShapes(),
-                            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                                containerColor = cs.surfaceContainerHigh,
-                                contentColor = cs.onSurfaceVariant,
-                                checkedContainerColor = cs.primaryContainer,
-                                checkedContentColor = cs.onPrimaryContainer
-                            )
-                        ) {
-                            Icon(
-                                imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                            )
-                        }
-                    }
-                }
+        StationDetailHeader(
+            name = station.name,
+            subtitle = stationSubtitle(
+                stationDistrict,
+                distanceKm,
+                station.stationClass,
+                station.address,
+                "${station.altitudeM} m"
+            ),
+            sourceLabel = "LANUK NRW",
+            sourceUrl = LanuvApi.SOURCE_URL,
+            pinned = if (station.hasClimateData) pinned else null,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, station.name, newState)
+                pinned = newState
+                onPinnedChanged(station.name, newState)
             }
-
-            val subtitleLine = buildString {
-                if (!stationDistrict.isNullOrBlank()) append("$stationDistrict · ")
-                append("${String.format(Locale.GERMANY, "%.1f", distanceKm)} km entfernt · ${station.stationClass} · ${station.address} · ${station.altitudeM} m")
-            }
-            Text(
-                text = subtitleLine,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant
-            )
-        }
-
+        )
         // Part 1: Matching Climate Values & Comparison Chart rendered identically to normal stations
         if (climateSensor != null) {
             StationClimateCardsSection(
@@ -662,7 +625,7 @@ internal fun AirQualityDetailSheet(
         if (station.isPassiveSampler) {
             val no2 = station.latestReadings[LanuvMetricType.NO2]
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLow,
                 border = BorderStroke(1.dp, lqiAccent.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
@@ -718,7 +681,7 @@ internal fun AirQualityDetailSheet(
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLow,
                 border = BorderStroke(1.dp, lqiAccent.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
@@ -807,13 +770,15 @@ internal fun AirQualityDetailSheet(
         }
 
         // Interactive Multi-Range Air Quality & Long-Term History Chart (24h · 30 T · 12 M · Jahre seit 2010)
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cs.surfaceContainerLow,
+        // Layout mirrors the "Verlauf" card of the other stations: title + compare pill, range selector, icon metric selector
+        Card(
+            colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -821,14 +786,10 @@ internal fun AirQualityDetailSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = if (station.hasClimateData) {
-                                "Luftqualität & Langzeit-Archiv (seit 2010)"
-                            } else {
-                                "NO₂-Langzeitverlauf (LANUK NRW)"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
+                            text = if (station.hasClimateData) "Luftqualität & Verlauf" else "NO₂-Verlauf",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
@@ -837,37 +798,109 @@ internal fun AirQualityDetailSheet(
                             color = cs.onSurfaceVariant
                         )
                     }
+                    if (compareCandidates.isNotEmpty()) {
+                        val compareActive = compareStations.isNotEmpty()
+                        Row(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .background(if (compareActive) cs.primaryContainer else cs.surfaceContainerHighest)
+                                .clickable { showCompareDialog = true }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                                contentDescription = null,
+                                tint = if (compareActive) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = when (compareStations.size) {
+                                    0 -> "Vergleich"
+                                    1 -> compareStations.first().name
+                                    else -> "Vergleich (${compareStations.size})"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (compareActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (compareActive) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 112.dp)
+                            )
+                        }
+                    }
                 }
 
-                // Time range selector
+                // Connected time range selector
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    availableRanges.forEach { range ->
+                    availableRanges.forEachIndexed { idx, range ->
                         val sel = range == selectedRange
-                        Surface(
-                            onClick = { selectedRange = range },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (sel) cs.primaryContainer else cs.surfaceContainerHigh,
-                            modifier = Modifier.weight(1f)
+                        val startR = if (sel || idx == 0) 16.dp else 5.dp
+                        val endR = if (sel || idx == availableRanges.lastIndex) 16.dp else 5.dp
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
+                                .background(if (sel) cs.primaryContainer else cs.surfaceContainerHighest)
+                                .clickable { selectedRange = range },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
+                            Text(
+                                text = range.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                if (compareStations.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        compareStations.forEachIndexed { idx, other ->
+                            val color = COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.size]
+                            val loaded = compareHistories.containsKey("${other.key}|${selectedRange.name}")
+                            Row(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cs.surfaceVariant.copy(alpha = 0.7f))
+                                    .clickable { compareStations = compareStations.filterNot { it.key == other.key } }
+                                    .padding(start = 8.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = range.shortLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                    maxLines = 1
+                                if (loaded) {
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(10.dp),
+                                        strokeWidth = 1.5.dp,
+                                        color = color
+                                    )
+                                }
+                                Text(other.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Vergleich entfernen",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
                     }
                 }
-
                 if (isLoadingHistory) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -882,28 +915,61 @@ internal fun AirQualityDetailSheet(
                     var selectedIdx by remember(station.key, selectedRange, chartMetric) { mutableStateOf<Int?>(null) }
 
                     if (availableChartMetrics.size > 1) {
+                        // Icon-over-label tiles like the selector of the other stations (scrollable when many metrics)
+                        val scrollable = availableChartMetrics.size > 5
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            availableChartMetrics.forEach { metric ->
-                                FilterChip(
-                                    selected = metric == chartMetric,
-                                    onClick = { selectedChartMetric = metric },
-                                    label = { Text(metric.shortLabel) }
-                                )
+                            availableChartMetrics.forEachIndexed { idx, metric ->
+                                val sel = metric == chartMetric
+                                val startR = if (sel || idx == 0) 16.dp else 6.dp
+                                val endR = if (sel || idx == availableChartMetrics.lastIndex) 16.dp else 6.dp
+                                val fg = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                Column(
+                                    modifier = Modifier
+                                        .then(if (scrollable) Modifier.width(58.dp) else Modifier.weight(1f))
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
+                                        .background(if (sel) cs.primaryContainer else cs.surfaceContainerHighest)
+                                        .clickable { selectedChartMetric = metric },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = lanuvMetricIcon(metric),
+                                        contentDescription = metric.fullLabel,
+                                        tint = fg,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.height(1.dp))
+                                    Text(
+                                        text = metric.shortLabel,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = fg,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
-
                     if (pts.size >= 2) {
                         val minV = pts.minOf { it.value }
                         val maxV = pts.maxOf { it.value }
                         val avgV = pts.map { it.value }.average()
                         val selPoint = selectedIdx?.let { pts.getOrNull(it) }
                         val isBarChart = chartMetric.useSumForLongRanges || selectedRange == LanuvTimeRange.YEARS
+                        val compareSeries = if (isBarChart) emptyList() else compareStations.mapIndexedNotNull { idx, other ->
+                            compareHistories["${other.key}|${selectedRange.name}"]?.get(chartMetric)
+                                ?.takeIf { it.size >= 2 }
+                                ?.let { Triple(other, it, COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.size]) }
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -941,11 +1007,27 @@ internal fun AirQualityDetailSheet(
                             }
                         }
 
+                        if (selPoint != null && compareSeries.isNotEmpty()) {
+                            val frac = selectedIdx!!.toFloat() / (pts.size - 1).coerceAtLeast(1)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                compareSeries.forEach { (other, cPts, cColor) ->
+                                    val cp = cPts[(frac * (cPts.size - 1)).roundToInt().coerceIn(0, cPts.lastIndex)]
+                                    Text(
+                                        text = "${other.name}: ${String.format(Locale.GERMANY, "%.${chartMetric.minDecimals}f", cp.value)} ${chartMetric.unit}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cColor
+                                    )
+                                }
+                            }
+                        }
+
                         val lineColor = if (chartMetric == LanuvMetricType.RAIN) Color(0xFF1E88E5) else cs.primary
                         val gridColor = cs.outlineVariant.copy(alpha = 0.45f)
-                        val span = (maxV - minV).let { if (it < 0.5) 1.0 else it }
-                        val yMin = if (isBarChart) 0.0 else if (chartMetric == LanuvMetricType.TEMP) (minV - span * 0.12) else (minV - span * 0.12).coerceAtLeast(0.0)
-                        val yMax = maxV + span * 0.15
+                        val scaleMin = minOf(minV, compareSeries.minOfOrNull { s -> s.second.minOf { it.value } } ?: minV)
+                        val scaleMax = maxOf(maxV, compareSeries.maxOfOrNull { s -> s.second.maxOf { it.value } } ?: maxV)
+                        val span = (scaleMax - scaleMin).let { if (it < 0.5) 1.0 else it }
+                        val yMin = if (isBarChart) 0.0 else if (chartMetric == LanuvMetricType.TEMP) (scaleMin - span * 0.12) else (scaleMin - span * 0.12).coerceAtLeast(0.0)
+                        val yMax = scaleMax + span * 0.15
 
                         Box(
                             modifier = Modifier
@@ -1020,6 +1102,20 @@ internal fun AirQualityDetailSheet(
                                         color = lineColor,
                                         style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                                     )
+                                    compareSeries.forEach { (_, cPts, cColor) ->
+                                        val cPath = ComposePath()
+                                        cPts.forEachIndexed { idx, p ->
+                                            val px = w * idx / (cPts.size - 1).coerceAtLeast(1)
+                                            val ratio = ((p.value - yMin) / (yMax - yMin).coerceAtLeast(0.1)).toFloat().coerceIn(0f, 1f)
+                                            val py = h * (1f - ratio)
+                                            if (idx == 0) cPath.moveTo(px, py) else cPath.lineTo(px, py)
+                                        }
+                                        drawPath(
+                                            path = cPath,
+                                            color = cColor,
+                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                        )
+                                    }
                                     selectedIdx?.let { idx ->
                                         val p = pts[idx]
                                         val px = w * idx / (pts.size - 1).coerceAtLeast(1)
@@ -1051,11 +1147,55 @@ internal fun AirQualityDetailSheet(
             }
         }
 
+        if (showCompareDialog) {
+            AlertDialog(
+                onDismissRequest = { showCompareDialog = false },
+                title = { Text("Stationen vergleichen") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        compareCandidates.forEach { other ->
+                            val checked = compareStations.any { it.key == other.key }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        compareStations = if (checked) {
+                                            compareStations.filterNot { it.key == other.key }
+                                        } else {
+                                            compareStations + other
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = checked, onCheckedChange = null)
+                                Spacer(Modifier.width(10.dp))
+                                Text(other.name, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showCompareDialog = false }) { Text("Fertig") } },
+                dismissButton = {
+                    if (compareStations.isNotEmpty()) {
+                        TextButton(onClick = { compareStations = emptyList() }) { Text("Alle entfernen") }
+                    }
+                }
+            )
+        }
+
         // Lab & Annual Balance Card (PM10 exceedance days + Benzol, Ruß, BaP, Heavy Metals)
         if (!station.isPassiveSampler && (isLoadingAnnual || annualSummary?.let { it.pm10Exceedances.isNotEmpty() || it.labValues.isNotEmpty() } == true)) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1163,7 +1303,21 @@ internal fun AirQualityDetailSheet(
                 }
             }
         }
+        StationIgnoreFooter(station.name)
     }
+}
+
+private fun lanuvMetricIcon(metric: LanuvMetricType): ImageVector = when (metric) {
+    LanuvMetricType.PM10, LanuvMetricType.PM25 -> Icons.Default.Grain
+    LanuvMetricType.NO2, LanuvMetricType.NO -> Icons.Default.Science
+    LanuvMetricType.O3 -> Icons.Default.Cloud
+    LanuvMetricType.RAIN -> Icons.Default.Umbrella
+    LanuvMetricType.TEMP -> Icons.Default.Thermostat
+    LanuvMetricType.HUMIDITY -> Icons.Default.WaterDrop
+    LanuvMetricType.PRESSURE -> Icons.Default.Speed
+    LanuvMetricType.WIND, LanuvMetricType.WIND_DIR -> Icons.Default.Air
+    LanuvMetricType.RADIATION -> Icons.Default.WbSunny
+    else -> Icons.Default.Science
 }
 
 @Composable
@@ -1174,8 +1328,9 @@ private fun LanuvReadingsCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

@@ -513,6 +513,62 @@ object KlimaStore {
     fun alertGustThresholdMs(c: Context): Int =
         prefs(c).getInt("alertGustThresholdMs", 15).coerceIn(8, 30)
 
+    fun isExtraAlertEnabled(c: Context, alert: ExtraAlert): Boolean =
+        prefs(c).getBoolean("alert_${alert.key}_enabled", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setExtraAlertEnabled(c: Context, alert: ExtraAlert, v: Boolean) {
+        prefs(c).edit().putBoolean("alert_${alert.key}_enabled", v).commit()
+    }
+
+    fun extraAlertValue(c: Context, alert: ExtraAlert): Int =
+        prefs(c).getInt("alert_${alert.key}_value", alert.defaultValue).coerceIn(alert.min, alert.max)
+
+    @SuppressLint("ApplySharedPref")
+    fun setExtraAlertValue(c: Context, alert: ExtraAlert, v: Int) {
+        prefs(c).edit().putInt("alert_${alert.key}_value", v.coerceIn(alert.min, alert.max)).commit()
+    }
+
+    /** One-time defaults: Sensor #12935 reports unusable particulate values. The user can re-enable them. */
+    @SuppressLint("ApplySharedPref")
+    fun seedDefaultIgnores(c: Context) {
+        val p = prefs(c)
+        if (p.getBoolean("ignoresSeededV1", false)) return
+        val defaults = setOf("Sensor #12935\u0001PM10", "Sensor #12935\u0001PM25")
+        p.edit()
+            .putStringSet("ignoredMetrics", ignoredMetricKeys(c) + defaults)
+            .putBoolean("ignoresSeededV1", true)
+            .commit()
+    }
+    fun removedSources(c: Context): Set<String> =
+        prefs(c).getStringSet("removedSources", emptySet())?.toSet() ?: emptySet()
+
+    @SuppressLint("ApplySharedPref")
+    fun saveRemovedSources(c: Context, sources: Set<String>) {
+        prefs(c).edit().putStringSet("removedSources", sources).commit()
+    }
+
+    fun overviewUseManualPin(c: Context): Boolean = prefs(c).getBoolean("overviewUseManualPin", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setOverviewUseManualPin(c: Context, v: Boolean) {
+        prefs(c).edit().putBoolean("overviewUseManualPin", v).commit()
+    }
+
+    fun ignoredStationNames(c: Context): Set<String> =
+        prefs(c).getStringSet("ignoredStations", emptySet())?.toSet() ?: emptySet()
+
+    fun ignoredMetricKeys(c: Context): Set<String> =
+        prefs(c).getStringSet("ignoredMetrics", emptySet())?.toSet() ?: emptySet()
+
+    @SuppressLint("ApplySharedPref")
+    fun saveIgnores(c: Context, stations: Set<String>, metricKeys: Set<String>) {
+        prefs(c).edit()
+            .putStringSet("ignoredStations", stations)
+            .putStringSet("ignoredMetrics", metricKeys)
+            .commit()
+    }
+
     fun lastAlertTimeMs(c: Context, key: String): Long =
         prefs(c).getLong("last_alert_$key", 0L)
 
@@ -686,14 +742,6 @@ object KlimaStore {
     @SuppressLint("ApplySharedPref")
     fun setMapCommunityEnabled(c: Context, enabled: Boolean) {
         prefs(c).edit().putBoolean("mapCommunityEnabled", enabled).commit()
-    }
-
-    fun isMapMeteoRegionEnabled(c: Context): Boolean =
-        prefs(c).getBoolean("mapMeteoRegionEnabled", false)
-
-    @SuppressLint("ApplySharedPref")
-    fun setMapMeteoRegionEnabled(c: Context, enabled: Boolean) {
-        prefs(c).edit().putBoolean("mapMeteoRegionEnabled", enabled).commit()
     }
 
     fun missingMetricDisplayMode(c: Context): MissingMetricDisplayMode {
@@ -928,6 +976,11 @@ object KlimaStore {
             .remove("alertFrostThresholdC")
             .remove("alertGustEnabled")
             .remove("alertGustThresholdMs")
+            .remove("ignoredStations")
+            .remove("ignoredMetrics")
+            .remove("removedSources")
+            .remove("overviewUseManualPin")
+            .apply { ExtraAlert.entries.forEach { remove("alert_${it.key}_enabled").remove("alert_${it.key}_value") } }
             .remove("mapRelativeScale")
             .remove("mapGradientOverlayEnabled")
             .remove("darkMapEnabled")
@@ -1447,7 +1500,8 @@ object KlimaStore {
         useFallback: Boolean,
         appWidgetId: Int? = null
     ): WidgetDisplayState {
-        val all = allStations(c)
+        StationIgnores.refresh(c)
+        val all = if (StationIgnores.isSourceRemoved("KLIMANETZ")) emptyList() else allStations(c).mapNotNull { it.maskedForIgnores() }
         val storedError = error(c)
         val cfg = widgetConfig(c, appWidgetId)
         val showAverage = cfg.showAverage
@@ -1547,7 +1601,7 @@ object KlimaStore {
         val sortedNames = sortedAll.mapTo(mutableSetOf()) { it.name }
         val extraPinned = if (cfg.showPinned) {
             val cityPinned = sortedAll.filter { it.isPinned && !nearestNames.contains(it.name) }
-            val nrwPinned = nrwClimateSensors(c)
+            val nrwPinned = if (StationIgnores.isSourceRemoved("NRW")) emptyList() else nrwClimateSensors(c)
                 .filter { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
                 .map { s ->
                     s.copy(
@@ -1556,22 +1610,28 @@ object KlimaStore {
                     )
                 }
             val rwthPinned = rwthPhysikStation(c)
+                ?.takeUnless { StationIgnores.isSourceRemoved("RWTH") }
                 ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
                 ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
                 ?: emptyList()
             val dwdPinned = dwdOrsbachStation(c)
+                ?.takeUnless { StationIgnores.isSourceRemoved("DWD") }
                 ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
                 ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
                 ?: emptyList()
             val edkaPinned = edkaStation(c)
+                ?.takeUnless { StationIgnores.isSourceRemoved("EDKA") }
                 ?.takeIf { pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
                 ?.let { listOf(it.toClimateSensor(target.first, target.second, isPinned = true)) }
                 ?: emptyList()
             val klimageoPinned = RwthKlimageoStationId.entries
+                .filter { !StationIgnores.isSourceRemoved("RWTH") }
                 .map { rwthKlimageoStation(c, it) }
                 .filter { it.hasAnyReading && pinned.contains(it.name) && !nearestNames.contains(it.name) && !sortedNames.contains(it.name) }
                 .map { it.toClimateSensor(target.first, target.second, isPinned = true) }
-            (cityPinned + nrwPinned + rwthPinned + dwdPinned + edkaPinned + klimageoPinned).sortedBy { it.distanceKm }
+            (cityPinned + nrwPinned + rwthPinned + dwdPinned + edkaPinned + klimageoPinned)
+                .mapNotNull { it.maskedForIgnores() }
+                .sortedBy { it.distanceKm }
         } else {
             emptyList()
         }
@@ -1916,8 +1976,117 @@ object LocationHelper {
     }
 }
 
-object KlimaAlertNotifier {
-    private const val CHANNEL_ID = "klima_alerts"
+/**
+ * User-defined list of stations (or single measurements of a station) that are treated as non-existent
+ * everywhere: map, lists, overview, widgets and alerts. Useful for sensors that report faulty values.
+ */
+object StationIgnores {
+    @Volatile private var stations: Set<String> = emptySet()
+    @Volatile private var metricKeys: Set<String> = emptySet()
+    @Volatile private var removed: Set<String> = emptySet()
+
+    private fun key(station: String, metric: String) = "$station\u0001$metric"
+
+    fun refresh(c: Context) {
+        KlimaStore.seedDefaultIgnores(c)
+        stations = KlimaStore.ignoredStationNames(c)
+        metricKeys = KlimaStore.ignoredMetricKeys(c)
+        removed = KlimaStore.removedSources(c)
+    }
+
+    /** Source ids are the names of [StationSourceFilter] (KLIMANETZ, NRW, RWTH, DWD, EDKA, COMMUNITY). */
+    fun isSourceRemoved(source: String): Boolean = source in removed
+
+    fun setSourceRemoved(c: Context, source: String, isRemoved: Boolean) {
+        KlimaStore.saveRemovedSources(c, if (isRemoved) removed + source else removed - source)
+        refresh(c)
+    }
+
+    fun isStationIgnored(name: String): Boolean = name in stations
+
+    fun isMetricIgnored(station: String, metric: String): Boolean = key(station, metric) in metricKeys
+
+    fun ignoredMetrics(station: String): Set<String> =
+        metricKeys.mapNotNull { k -> k.takeIf { it.startsWith("$station\u0001") }?.substringAfter('\u0001') }.toSet()
+
+    fun ignoredCount(): Int = stations.size + metricKeys.size + removed.size
+
+    fun setStationIgnored(c: Context, name: String, ignored: Boolean) {
+        KlimaStore.saveIgnores(c, if (ignored) stations + name else stations - name, metricKeys)
+        refresh(c)
+    }
+
+    fun setStationsIgnored(c: Context, names: Collection<String>, ignored: Boolean) {
+        KlimaStore.saveIgnores(c, if (ignored) stations + names else stations - names.toSet(), metricKeys)
+        refresh(c)
+    }
+
+    fun setMetricIgnored(c: Context, station: String, metric: String, ignored: Boolean) {
+        val k = key(station, metric)
+        KlimaStore.saveIgnores(c, stations, if (ignored) metricKeys + k else metricKeys - k)
+        refresh(c)
+    }
+
+    fun clearAll(c: Context) {
+        KlimaStore.saveIgnores(c, emptySet(), emptySet())
+        KlimaStore.saveRemovedSources(c, emptySet())
+        refresh(c)
+    }
+}
+
+/** Returns null for fully ignored stations, otherwise the sensor with ignored measurements blanked out. */
+fun Sensor.maskedForIgnores(): Sensor? {
+    if (StationIgnores.isStationIgnored(name)) return null
+    val ignored = StationIgnores.ignoredMetrics(name)
+    if (ignored.isEmpty()) return this
+    var s = this
+    if ("TEMPERATURE" in ignored) s = s.copy(temperature = null, tempMin = null, tempMax = null)
+    if ("WIND" in ignored) s = s.copy(windSpeed = null, windSpeedMin = null, windSpeedStdDev = null)
+    if ("GUST" in ignored) s = s.copy(gust = null, windGust3s = null)
+    if ("HUMIDITY" in ignored) s = s.copy(humidity = null)
+    if ("SOLAR" in ignored) s = s.copy(solarRadiation = null)
+    if ("PM10" in ignored) s = s.copy(pm10 = null)
+    if ("PM25" in ignored) s = s.copy(pm25 = null)
+    if ("NO2" in ignored) s = s.copy(no2 = null)
+    if ("RAIN" in ignored) s = s.copy(rainMm = null)
+    if ("PRESSURE" in ignored) s = s.copy(pressure = null)
+    return s
+}
+
+/** Additional opt-in notification alerts (all disabled by default) with one adjustable threshold each. */
+enum class ExtraAlert(
+    val key: String,
+    val title: String,
+    val unit: String,
+    val min: Int,
+    val max: Int,
+    val step: Int,
+    val defaultValue: Int
+) {
+    DWD("dwd", "Amtliche DWD-Wetterwarnung", "", 1, 4, 1, 2),
+    RAIN("rain", "Starkregen (24 h)", "mm", 5, 80, 5, 20),
+    AIR("air", "Schlechte Luftqualität", "", 3, 5, 1, 4),
+    MUGGY("muggy", "Schwüle (Taupunkt)", "°C", 14, 24, 1, 18),
+    SUN("sun", "Starke Sonneneinstrahlung", "W/m²", 600, 1100, 50, 800);
+
+    /** Human readable threshold used in settings and notifications. */
+    fun describe(value: Int): String = when (this) {
+        DWD -> when (value) {
+            1 -> "ab Wetterwarnung"
+            2 -> "ab markantem Wetter"
+            3 -> "ab Unwetter"
+            else -> "nur extremes Unwetter"
+        }
+        AIR -> when (value) {
+            3 -> "ab „mäßig“"
+            4 -> "ab „schlecht“"
+            else -> "nur „sehr schlecht“"
+        }
+        else -> "ab $value $unit"
+    }
+}
+
+object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
     private const val COOLDOWN_MS = 4L * 60L * 60L * 1000L // 4 hours per alert type
 
     fun hasNotificationPermission(ctx: Context): Boolean =
@@ -1936,14 +2105,14 @@ object KlimaAlertNotifier {
                 "Klima-Warnungen",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Warnungen bei Hitze, Frost oder starken Windböen im Aachener Klimamessnetz"
+                description = "Warnungen bei Hitze, Frost, Wind, Starkregen, Luftqualität und amtlichen DWD-Wetterwarnungen"
             }
             nm.createNotificationChannel(channel)
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun checkAndNotify(ctx: Context) {
+    suspend fun checkAndNotify(ctx: Context) {
         if (!KlimaStore.isAlertsEnabled(ctx) || !hasNotificationPermission(ctx)) return
         ensureChannel(ctx)
 
@@ -1954,14 +2123,23 @@ object KlimaAlertNotifier {
             .ifEmpty { state.nearestStations + state.extraPinned }
         if (monitored.isEmpty()) return
 
-        fun postAlert(key: String, notifId: Int, title: String, body: String, stationName: String) {
+        fun postAlert(
+            key: String,
+            notifId: Int,
+            title: String,
+            body: String,
+            stationName: String?,
+            cooldownMs: Long = COOLDOWN_MS
+        ) {
             val last = KlimaStore.lastAlertTimeMs(ctx, key)
-            if ((now - last) < COOLDOWN_MS) return
+            if ((now - last) < cooldownMs) return
             KlimaStore.setLastAlertTimeMs(ctx, key, now)
 
             val intent = Intent(ctx, MainActivity::class.java).apply {
-                action = MainActivity.ACTION_OPEN_STATION
-                putExtra(MainActivity.EXTRA_STATION_NAME, stationName)
+                if (stationName != null) {
+                    action = MainActivity.ACTION_OPEN_STATION
+                    putExtra(MainActivity.EXTRA_STATION_NAME, stationName)
+                }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             val pi = PendingIntent.getActivity(
@@ -2035,7 +2213,107 @@ object KlimaAlertNotifier {
                 )
             }
         }
-    }
+
+        if (KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.MUGGY)) {
+            val limit = KlimaStore.extraAlertValue(ctx, ExtraAlert.MUGGY)
+            val muggiest = monitored.mapNotNull { s ->
+                calculateDewPointC(s.temperature, s.humidity)?.takeIf { it >= limit }?.let { s to it }
+            }.maxByOrNull { it.second }
+            if (muggiest != null) {
+                val (station, dew) = muggiest
+                val dewStr = String.format(Locale.GERMANY, "%.1f °C", dew)
+                postAlert(
+                    key = "muggy",
+                    notifId = 2004,
+                    title = "Schwüle: Taupunkt $dewStr",
+                    body = "${station.name}: Taupunkt $dewStr (Schwelle: ≥ $limit °C) – drückend schwül.",
+                    stationName = station.name
+                )
+            }
+        }
+
+        if (KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.SUN)) {
+            val limit = KlimaStore.extraAlertValue(ctx, ExtraAlert.SUN)
+            val sunniest = monitored.filter { (it.solarRadiation ?: 0.0) >= limit }
+                .maxByOrNull { it.solarRadiation ?: 0.0 }
+            if (sunniest != null) {
+                val radiation = String.format(Locale.GERMANY, "%.0f W/m²", sunniest.solarRadiation)
+                postAlert(
+                    key = "sun",
+                    notifId = 2005,
+                    title = "Starke Sonneneinstrahlung: $radiation",
+                    body = "${sunniest.name} meldet $radiation (Schwelle: ≥ $limit W/m²) – Sonnenschutz nicht vergessen.",
+                    stationName = sunniest.name
+                )
+            }
+        }
+
+        val rainEnabled = KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.RAIN)
+        val airEnabled = KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.AIR)
+        if (rainEnabled || airEnabled) {
+            val nrwStations = runCatching { LanuvApi.getAachenStations() }.getOrNull()
+                ?.takeIf { it.isNotEmpty() } ?: KlimaStore.airQualityStations(ctx)
+            val usableNrw = nrwStations.filter {
+                !StationIgnores.isSourceRemoved("NRW") && !StationIgnores.isStationIgnored(it.name)
+            }
+
+            if (rainEnabled) {
+                val limit = KlimaStore.extraAlertValue(ctx, ExtraAlert.RAIN)
+                val wettest = usableNrw.filter { !StationIgnores.isMetricIgnored(it.name, "RAIN") && (it.rain24hSum ?: 0.0) >= limit }
+                    .maxByOrNull { it.rain24hSum ?: 0.0 }
+                if (wettest != null) {
+                    val rain = String.format(Locale.GERMANY, "%.1f mm", wettest.rain24hSum)
+                    postAlert(
+                        key = "rain",
+                        notifId = 2006,
+                        title = "Starkregen: $rain in 24 h",
+                        body = "${wettest.name} meldet $rain Niederschlag in 24 Stunden (Schwelle: ≥ $limit mm).",
+                        stationName = null
+                    )
+                }
+            }
+
+            if (airEnabled) {
+                val limit = KlimaStore.extraAlertValue(ctx, ExtraAlert.AIR)
+                val worst = usableNrw.filter { !it.isPassiveSampler && (it.lqi ?: 0) >= limit }
+                    .maxByOrNull { it.lqi ?: 0 }
+                if (worst != null) {
+                    val label = worst.lqiText?.takeIf { it.isNotBlank() }
+                        ?: when (worst.lqi) { 3 -> "mäßig"; 4 -> "schlecht"; else -> "sehr schlecht" }
+                    postAlert(
+                        key = "air",
+                        notifId = 2007,
+                        title = "Luftqualität: $label",
+                        body = "${worst.name} (LANUK NRW) meldet einen Luftqualitätsindex von ${worst.lqi} ($label).",
+                        stationName = null
+                    )
+                }
+            }
+        }
+
+        if (KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.DWD)) {
+            val minLevel = KlimaStore.extraAlertValue(ctx, ExtraAlert.DWD)
+            fun level(severity: String): Int = when (severity.lowercase(Locale.ROOT)) {
+                "minor" -> 1
+                "moderate" -> 2
+                "severe" -> 3
+                "extreme" -> 4
+                else -> 0
+            }
+            val worst = runCatching { DwdAlertsApi.getAachenAlerts() }.getOrDefault(emptyList())
+                .filter { level(it.severity) >= minLevel }
+                .maxByOrNull { level(it.severity) }
+            if (worst != null) {
+                postAlert(
+                    key = "dwd_${worst.id}",
+                    notifId = 2008,
+                    title = "DWD: ${worst.eventDe}",
+                    body = worst.headlineDe.ifBlank { worst.descriptionDe },
+                    stationName = null,
+                    cooldownMs = 12L * 60L * 60L * 1000L
+                )
+            }
+        }    }
 }
 
 class UpdateWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {

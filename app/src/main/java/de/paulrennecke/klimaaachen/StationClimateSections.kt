@@ -22,6 +22,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.LocationCity
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Storm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PushPin
@@ -128,49 +135,25 @@ fun StationDetails(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header with station name, Stadtbezirk, distance, coordinates & pin toggle
         val stationDistrict = remember(station.lat, station.lon) {
             AachenDistricts.findDistrict(context, station.lat, station.lon)?.name
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                val subtitleLine = buildString {
-                    if (!stationDistrict.isNullOrBlank()) append("$stationDistrict · ")
-                    append("${formatNum(distanceKm, 1)} km entfernt · ${formatNum(station.lat, 4)}° N, ${formatNum(station.lon, 4)}° O")
-                }
-                Text(
-                    text = subtitleLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        StationDetailHeader(
+            name = station.name,
+            subtitle = stationSubtitle(
+                stationDistrict,
+                distanceKm,
+                "${formatNum(station.lat, 4)}° N, ${formatNum(station.lon, 4)}° O"
+            ),
+            sourceLabel = "Klimanetz",
+            sourceUrl = "https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/",
+            pinned = pinned,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, station.name, newState)
+                pinned = newState
+                onPinnedChanged(station.name, newState)
             }
-            FilledTonalIconToggleButton(
-                checked = pinned,
-                onCheckedChange = { newState ->
-                    KlimaStore.setPinned(context, station.name, newState)
-                    pinned = newState
-                    onPinnedChanged(station.name, newState)
-                },
-                shapes = IconButtonDefaults.toggleableShapes(),
-                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            ) {
-                Icon(
-                    imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                    contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                )
-            }
-        }
-
+        )
         // Stale sensor warning banner (> 2h old)
         if (isStale) {
             Surface(
@@ -215,6 +198,7 @@ fun StationDetails(
             dwdOrsbachStation = dwdOrsbachStation,
             detailsScrollState = detailsScrollState
         )
+        StationIgnoreFooter(station.name)
     }
 }
 
@@ -225,6 +209,7 @@ internal fun StationClimateCardsSection(
     stationTrend: Int?,
     isStale: Boolean,
     showGustColumn: Boolean = true,
+    showWindCard: Boolean = true,
     climateSourceLabel: String = "Klimasensor",
     windSourceLabel: String = "Windsensor"
 ) {
@@ -255,7 +240,7 @@ internal fun StationClimateCardsSection(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
             border = sectionBorder,
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = if (showWindCard) 8.dp else 22.dp, bottomEnd = if (showWindCard) 8.dp else 22.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -267,11 +252,7 @@ internal fun StationClimateCardsSection(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = "Temperatur",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        IconLabel(icon = Icons.Default.Thermostat, text = "Temperatur")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "${formatNum(station.temperature, 1)} °C",
@@ -301,14 +282,20 @@ internal fun StationClimateCardsSection(
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "Min: ${formatNum(station.tempMin, 1)} °C",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = "Max: ${formatNum(station.tempMax, 1)} °C",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "Minimum", tint = Color(0xFF1E88E5), modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "${formatNum(station.tempMin, 1)} °C",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Maximum", tint = Color(0xFFE53935), modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "${formatNum(station.tempMax, 1)} °C",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
                 }
 
@@ -334,13 +321,19 @@ internal fun StationClimateCardsSection(
                         shape = RoundedCornerShape(10.dp),
                         color = badgeColor
                     ) {
-                        Text(
-                            text = "$sign${formatNum(cityDelta, 1)} °C $deltaDesc (Ø ${formatNum(cityAvgTemp, 1)} °C)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeTextColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.LocationCity, contentDescription = null, tint = badgeTextColor, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "$sign${formatNum(cityDelta, 1)} °C $deltaDesc (Ø ${formatNum(cityAvgTemp, 1)} °C)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = badgeTextColor
+                            )
+                        }
                     }
                 }
 
@@ -359,16 +352,19 @@ internal fun StationClimateCardsSection(
                         ) {
                             MetricTile(
                                 label = "Gefühlt",
+                                icon = Icons.Default.Person,
                                 value = "${formatNum(feelsLikeTemp, 1)} °C",
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Taupunkt",
+                                icon = Icons.Default.WaterDrop,
                                 value = "${formatNum(dewPointTemp, 1)} °C",
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Feuchtigkeit",
+                                icon = Icons.Default.Opacity,
                                 value = "${formatNum(station.humidity, 1)} %",
                                 modifier = Modifier.weight(1f)
                             )
@@ -380,11 +376,13 @@ internal fun StationClimateCardsSection(
                         ) {
                             MetricTile(
                                 label = "Luftdruck",
+                                icon = Icons.Default.Speed,
                                 value = "${formatNum(station.pressure, 0)} hPa",
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
                                 label = "Sonneneinstrahlung",
+                                icon = Icons.Default.WbSunny,
                                 value = "${formatNum(station.solarRadiation, 0)} W/m²",
                                 modifier = Modifier.weight(1f)
                             )
@@ -404,6 +402,7 @@ internal fun StationClimateCardsSection(
         }
 
         // Complete Wind (& Gusts) Card
+        if (showWindCard) {
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -415,22 +414,21 @@ internal fun StationClimateCardsSection(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (showGustColumn) "Wind & Böen" else "Wind",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Air, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (showGustColumn) "Wind & Böen" else "Wind",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Geschwindigkeit",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        IconLabel(icon = Icons.Default.Speed, text = "Geschwindigkeit")
                         val windKmh = station.windSpeed?.let { it * 3.6 }
                         Text(
                             text = "${formatNum(station.windSpeed, 2)} m/s (${formatNum(windKmh, 1)} km/h)",
@@ -459,11 +457,7 @@ internal fun StationClimateCardsSection(
 
                     if (showGustColumn) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Böen",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            IconLabel(icon = Icons.Default.Storm, text = "Böen")
                             val gustKmh = station.gust?.let { it * 3.6 }
                             Text(
                                 text = "${formatNum(station.gust, 2)} m/s (${formatNum(gustKmh, 1)} km/h)",
@@ -497,11 +491,7 @@ internal fun StationClimateCardsSection(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = "Windrichtung",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        IconLabel(icon = Icons.Default.Explore, text = "Windrichtung")
                         val dirMain = buildString {
                             append(station.windDir.ifBlank { "–" })
                             station.windDirDeg?.let { append(" · ${formatNum(it, 0)}°") }
@@ -536,6 +526,7 @@ internal fun StationClimateCardsSection(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -1179,19 +1170,41 @@ internal fun StationClimateHistoryCompareCard(
 }
 
 @Composable
-private fun MetricTile(
-    label: String,
-    value: String,
+private fun IconLabel(
+    icon: ImageVector,
+    text: String,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(13.dp)
+        )
         Text(
-            text = label,
+            text = text,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun MetricTile(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        IconLabel(icon = icon, text = label)
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
@@ -1206,7 +1219,7 @@ private data class CompareTarget(
     val label: String
 )
 
-private val COMPARE_SERIES_COLORS = listOf(
+internal val COMPARE_SERIES_COLORS = listOf(
     Color(0xFFFB8C00), // Orange
     Color(0xFF00897B), // Teal
     Color(0xFF8E24AA), // Purple

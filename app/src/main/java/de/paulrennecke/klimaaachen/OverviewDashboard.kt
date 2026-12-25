@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
@@ -350,6 +352,10 @@ internal fun OverviewDashboardSheet(
     dwdHealth: DwdHealthSummary? = null,
     referenceLocation: GeoPoint,
     hasGps: Boolean,
+    canUseGps: Boolean = false,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
+    onSetUseGps: (Boolean) -> Unit = {},
     selectedMetric: MapMetric,
     onSelectMetric: (MapMetric) -> Unit,
     showInlineMetricSelector: Boolean = false,
@@ -537,111 +543,129 @@ internal fun OverviewDashboardSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Header: same structure as the station list (title left, count chip + 34 dp close button right)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = "Mein Aachen",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (hasGps) Icons.Default.GpsFixed else Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = cs.primary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = buildString {
-                            append(if (hasGps) "GPS-Standort" else "Manueller Pin")
-                            if (standTime != null) append(" · Stand $standTime")
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onOpenFullStationList,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Sensors,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Alle ($totalStationCount)",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                if (onClose != null) {
-                    FilledTonalIconButton(
-                        onClick = onClose,
-                        modifier = Modifier.size(34.dp),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = cs.surfaceContainerHighest,
-                            contentColor = cs.onSurfaceVariant
-                        )
+                    Surface(
+                        onClick = onOpenFullStationList,
+                        shape = CircleShape,
+                        color = cs.secondaryContainer
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Schließen",
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sensors,
+                                contentDescription = null,
+                                tint = cs.onSecondaryContainer,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Stationen ($totalStationCount)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (onClose != null) {
+                        FilledTonalIconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(34.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = cs.surfaceContainerHighest,
+                                contentColor = cs.onSurfaceVariant
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Schließen",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        // Official DWD Weather Alerts banner (or calm status chip when clear)
-        if (dwdAlerts.isNotEmpty()) {
-            DwdAlertMapBanner(
-                alerts = dwdAlerts,
-                onClick = onOpenDwdAlerts,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            Surface(
-                onClick = onOpenDwdAlerts,
-                shape = RoundedCornerShape(14.dp),
-                color = cs.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // Same location pill as in the widget footer (tap toggles GPS <-> manual pin)
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(cs.secondaryContainer)
+                        .then(
+                            if (canUseGps) Modifier.clickable { onSetUseGps(!hasGps) } else Modifier
+                        )
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = Color(0xFF2E7D32),
-                        modifier = Modifier.size(16.dp)
+                        painter = painterResource(id = if (hasGps) R.drawable.ic_gps else R.drawable.ic_manual_pin),
+                        contentDescription = if (hasGps) "GPS-Standort" else "Manueller Pin",
+                        tint = cs.onSecondaryContainer,
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Keine amtlichen Wetterwarnungen für Aachen",
+                        text = if (hasGps) "GPS" else "Manuell",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSecondaryContainer,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                // Right-aligned timestamp that doubles as the refresh button
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHighest)
+                        .clickable(enabled = !isRefreshing, onClick = onRefresh)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Aktualisieren",
+                            tint = cs.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = if (standTime != null) "Stand $standTime" else "Aktualisieren",
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 1
                     )
-                    SubtleDwdPill()
-                }
-            }
+                }            }
         }
 
         // Synchronized scrollable metric selector (hidden when embedded seamlessly below the global map header)

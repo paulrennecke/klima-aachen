@@ -393,91 +393,18 @@ internal fun DwdOrsbachDetailSheet(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = station.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, DwdOrsbachApi.SOURCE_URL.toUri()).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        },
-                        shape = CircleShape,
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "DWD",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurfaceVariant
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "DWD Open Data öffnen",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                    FilledTonalIconToggleButton(
-                        checked = pinned,
-                        onCheckedChange = { newState ->
-                            KlimaStore.setPinned(context, station.name, newState)
-                            pinned = newState
-                            onPinnedChanged(station.name, newState)
-                        },
-                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.onSurfaceVariant,
-                            checkedContainerColor = cs.primaryContainer,
-                            checkedContentColor = cs.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (pinned) "Pin entfernen" else "Station anpinnen"
-                        )
-                    }
-                }
+        StationDetailHeader(
+            name = station.name,
+            subtitle = stationSubtitle(stationDistrict, distanceKm, "Station ${station.stationId}", "${station.altitudeM} m ü. NN"),
+            sourceLabel = "DWD",
+            sourceUrl = DwdOrsbachApi.SOURCE_URL,
+            pinned = pinned,
+            onPinnedChange = { newState ->
+                KlimaStore.setPinned(context, station.name, newState)
+                pinned = newState
+                onPinnedChanged(station.name, newState)
             }
-
-            val subtitleLine = buildString {
-                if (!stationDistrict.isNullOrBlank()) append("$stationDistrict · ")
-                append("${String.format(Locale.GERMANY, "%.1f", distanceKm)} km · Station ${station.stationId} · ${station.altitudeM} m ü. NN")
-            }
-            Text(
-                text = subtitleLine,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant
-            )
-        }
-
+        )
         StationClimateCardsSection(
             station = climateSensor,
             allStations = allStations,
@@ -489,101 +416,31 @@ internal fun DwdOrsbachDetailSheet(
         )
 
         // Extra official DWD SYNOP metrics not available in municipal sensors
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cs.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
+        StationExtraCard(
+            title = "DWD-Zusatzwerte (SYNOP)",
+            icon = Icons.Default.Cloud,
+            badge = DwdOrsbachApi.conditionLabelDe(station.condition),
+            footer = "Quelle: Deutscher Wetterdienst (DWD Open Data · Station 15000 Aachen-Orsbach) über Bright Sky API."
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "DWD-Zusatzwerte (SYNOP)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+            StationTileGrid(
+                listOf(
+                    StationTile(
+                        icon = Icons.Default.Cloud,
+                        label = "Bewölkung",
+                        value = station.cloudCoverPct?.let { "$it %" } ?: "–",
+                        sub = "Sonne (1h): ${station.sunshine60Min?.let { "$it min" } ?: "–"}"
+                    ),
+                    StationTile(
+                        icon = Icons.Default.Visibility,
+                        label = "Sichtweite",
+                        value = station.visibilityM?.let { m ->
+                            if (m >= 1000) "${formatNum(m / 1000.0, 1)} km" else "$m m"
+                        } ?: "–",
+                        sub = "Regen (1h): ${station.precipitation60Mm?.let { formatNum(it, 1) + " mm" } ?: "–"}"
                     )
-                    DwdOrsbachApi.conditionLabelDe(station.condition)?.let { cond ->
-                        Surface(
-                            shape = CircleShape,
-                            color = cs.secondaryContainer
-                        ) {
-                            Text(
-                                text = cond,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Cloud, contentDescription = null, tint = cs.primary, modifier = Modifier.size(14.dp))
-                                Text("Bewölkung", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                            }
-                            Text(
-                                text = station.cloudCoverPct?.let { "$it %" } ?: "–",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Sonne (1h): ${station.sunshine60Min?.let { "$it min" } ?: "–"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, tint = cs.primary, modifier = Modifier.size(14.dp))
-                                Text("Sichtweite", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                            }
-                            Text(
-                                text = station.visibilityM?.let { m ->
-                                    if (m >= 1000) "${String.format(Locale.GERMANY, "%.1f", m / 1000.0)} km" else "$m m"
-                                } ?: "–",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Regen (1h): ${station.precipitation60Mm?.let { String.format(Locale.GERMANY, "%.1f mm", it) } ?: "–"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "Quelle: Deutscher Wetterdienst (DWD Open Data · Station 15000 Aachen-Orsbach) über Bright Sky API.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
                 )
-            }
+            )
         }
-
         StationClimateHistoryCompareCard(
             primaryKey = station.compareKey,
             primaryName = station.name,
@@ -594,6 +451,7 @@ internal fun DwdOrsbachDetailSheet(
             dwdOrsbachStation = station,
             detailsScrollState = detailsScrollState
         )
+        StationIgnoreFooter(station.name)
     }
 }
 

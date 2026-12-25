@@ -264,6 +264,43 @@ object AppUpdater {
         }
     }
 
+    /** All published releases (stable and pre-releases) that ship an APK, newest first. */
+    suspend fun fetchInstallableReleases(context: Context): Result<List<AppReleaseInfo>> =
+        withContext(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=50")
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "KlimaAachen/${currentVersionName(context)}")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            if (code == HttpURLConnection.HTTP_FORBIDDEN) "GitHub API-Limit erreicht. Bitte später erneut versuchen."
+                            else "GitHub antwortet mit HTTP $code."
+                        )
+                    )
+                }
+                val array = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                val releases = (0 until array.length())
+                    .mapNotNull { array.optJSONObject(it)?.let(::parseReleaseInfo) }
+                    .filter { it.apkDownloadUrl != null }
+                    .sortedWith { a, b -> compareVersions(b.tagName, a.tagName) }
+                Result.success(releases)
+            } catch (_: java.net.UnknownHostException) {
+                Result.failure(IllegalStateException("Keine Internetverbindung."))
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
     suspend fun downloadApk(
         context: Context,
         release: AppReleaseInfo,

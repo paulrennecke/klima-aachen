@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,11 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NearMe
@@ -44,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -115,6 +123,13 @@ internal enum class StationSourceFilter(
         "Städtisches Klimamessnetz & Umweltzwilling Aachen (offenedaten.aachen.de).",
         "https://www.aachen.de/in-aachen-leben/klima-umwelt/klimaanpassung/klimamessnetz/"
     ),
+    NRW(
+        "NRW",
+        Icons.Default.Air,
+        "Landesmessnetz LUQS · LANUK NRW",
+        "Stündliche Klima- & Luftqualitätsdaten sowie NO₂-Passivsammler in Aachen (luftqualitaet.nrw.de).",
+        LanuvApi.SOURCE_URL
+    ),
     RWTH(
         "RWTH",
         Icons.Default.Sensors,
@@ -136,20 +151,6 @@ internal enum class StationSourceFilter(
         "Automatisierte Flugplatzwetter-Daten (METAR, QNH, Wind & Böen · wetter-edka.de).",
         EdkaApi.SOURCE_URL
     ),
-    NRW(
-        "NRW",
-        Icons.Default.Air,
-        "Landesmessnetz LUQS · LANUK NRW",
-        "Stündliche Klima- & Luftqualitätsdaten sowie NO₂-Passivsammler in Aachen (luftqualitaet.nrw.de).",
-        LanuvApi.SOURCE_URL
-    ),
-    REGION(
-        "Region",
-        Icons.Default.Public,
-        "Meteo Aachen · Privatstationen Region",
-        "Frühwerte aus StädteRegion Aachen & Eifel (Willy Küches · meteoaachen.de).",
-        MeteoAachenApi.SOURCE_URL
-    ),
     COMMUNITY(
         "Community",
         Icons.Default.Groups,
@@ -158,6 +159,35 @@ internal enum class StationSourceFilter(
         SensorCommunityApi.SOURCE_URL
     )
 }
+
+internal data class SourceLink(val title: String, val desc: String, val url: String)
+
+/** Individual data sources behind a filter chip (RWTH bundles several stations from different providers). */
+internal val StationSourceFilter.links: List<SourceLink>
+    get() = when (this) {
+        StationSourceFilter.RWTH -> listOf(
+            SourceLink(
+                "RWTH Aachen · Physikzentrum",
+                "Wetterstation am Physikzentrum (Campus Melaten) mit Niederschlag, Luftdruck & Verläufen.",
+                RwthPhysikApi.SOURCE_URL
+            ),
+            SourceLink(
+                "RWTH Klimageo · Aachen-Hörn",
+                "Klimamessstation des Lehr- und Forschungsgebiets Klimageographie (10-Minuten-Messgrafiken).",
+                RwthKlimageoStationId.HOERN.sourceUrl
+            ),
+            SourceLink(
+                "RWTH Klimageo · Woffelsbach-Wildenhof",
+                "Klimamessstation am Rursee des Lehr- und Forschungsgebiets Klimageographie.",
+                RwthKlimageoStationId.WILDENHOF.sourceUrl
+            )
+        )
+        else -> if (bannerTitle != null && bannerUrl != null) {
+            listOf(SourceLink(bannerTitle, bannerDesc.orEmpty(), bannerUrl))
+        } else {
+            emptyList()
+        }
+    }
 
 private data class UnifiedStationEntry(
     val uniqueKey: String,
@@ -189,15 +219,17 @@ internal fun StationListSheet(
     dwdOrsbachStation: DwdOrsbachStation?,
     edkaStation: EdkaStation?,
     communityStations: List<CommunitySensorStation>,
-    meteoAachenReport: MeteoAachenReport?,
     pinnedStationNames: Set<String>,
     referenceLocation: GeoPoint,
     trends: Map<String, Int>,
     selectedMetric: MapMetric,
     useRelativeScale: Boolean,
     metricStats: MapMetricStats?,
-    initialSource: StationSourceFilter = StationSourceFilter.KLIMANETZ,
-    openSeq: Int = 0,
+    enabledSources: Set<StationSourceFilter>,
+    hiddenSources: Set<StationSourceFilter> = emptySet(),
+    onToggleSource: (StationSourceFilter) -> Unit,
+    onSetAllSources: (Boolean) -> Unit,
+    onIgnoreStation: (String) -> Unit = {},
     onClose: (() -> Unit)? = null,
     onSelectStation: (Sensor) -> Unit,
     onSelectAirQualityStation: (LanuvAirQualityStation) -> Unit,
@@ -205,20 +237,17 @@ internal fun StationListSheet(
     onSelectRwthKlimageoStation: (RwthKlimageoStation) -> Unit,
     onSelectDwdOrsbachStation: (DwdOrsbachStation) -> Unit,
     onSelectEdkaStation: (EdkaStation) -> Unit,
-    onSelectCommunityStation: (CommunitySensorStation) -> Unit,
-    onSelectMeteoAachenStation: (MeteoAachenStation) -> Unit
+    onSelectCommunityStation: (CommunitySensorStation) -> Unit
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    // "Alle" is first in the strip, while Klimanetz stays primary pre-selected source (or ALL when opened via "Alle (X)")
-    var selectedSource by remember(openSeq, initialSource) { mutableStateOf(initialSource) }
     var query by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(StationListSortMode.DISTANCE) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val nowMs = remember { System.currentTimeMillis() }
 
-    LaunchedEffect(selectedSource, sortMode, query) {
+    LaunchedEffect(enabledSources, sortMode, query) {
         listState.scrollToItem(0)
     }
 
@@ -257,7 +286,6 @@ internal fun StationListSheet(
         dwdOrsbachStation,
         edkaStation,
         communityStations,
-        meteoAachenReport,
         pinnedStationNames,
         referenceLocation,
         trends,
@@ -495,35 +523,6 @@ internal fun StationListSheet(
             )
         }
 
-        // 7) Meteo Aachen Regional Private Stations
-        meteoAachenReport?.stations.orEmpty().forEach { ma ->
-            val dist = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, ma.lat, ma.lon)
-            val mv = if (selectedMetric == MapMetric.TEMPERATURE) ma.morningTempC else null
-            val sub = listOfNotNull(
-                "${formatNum(dist, 1)} km",
-                ma.subLabel.takeIf { it.isNotBlank() },
-                ma.note
-            ).joinToString(" · ")
-            list.add(
-                UnifiedStationEntry(
-                    uniqueKey = "meteo:${ma.name}",
-                    source = StationSourceFilter.REGION,
-                    name = ma.name,
-                    distanceKm = dist,
-                    temperature = ma.morningTempC,
-                    windSpeed = null,
-                    solarRadiation = null,
-                    metricValue = mv,
-                    subtitle = sub,
-                    trailingPrimary = formatMetricTrailing(mv),
-                    trailingColor = metricEntryColor(mv),
-                    dotColor = metricEntryColor(mv),
-                    searchTokens = "meteo aachen region privat ${ma.subLabel}",
-                    onClick = { onSelectMeteoAachenStation(ma) }
-                )
-            )
-        }
-
         // 8) Sensor.Community (Citizen Science)
         communityStations.forEach { sc ->
             val dist = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, sc.lat, sc.lon)
@@ -558,12 +557,14 @@ internal fun StationListSheet(
         list
     }
 
-    val activeMetricAvg = remember(allEntries, selectedSource) {
-        val pool = allEntries.filter {
-            !it.isStale && (selectedSource == StationSourceFilter.ALL || it.source == selectedSource)
-        }
+    val activeMetricAvg = remember(allEntries, enabledSources) {
+        val pool = allEntries.filter { !it.isStale && it.source in enabledSources }
         pool.mapNotNull { it.metricValue }.takeIf { it.isNotEmpty() }?.average()
             ?: allEntries.filter { !it.isStale }.mapNotNull { it.metricValue }.takeIf { it.isNotEmpty() }?.average()
+    }
+
+    val allSourcesEnabled = remember(enabledSources, hiddenSources) {
+        StationSourceFilter.entries.all { it == StationSourceFilter.ALL || it in hiddenSources || it in enabledSources }
     }
 
     val countsBySource = remember(allEntries) {
@@ -573,10 +574,10 @@ internal fun StationListSheet(
         }
     }
 
-    val filteredSorted = remember(allEntries, selectedSource, query, sortMode, selectedMetric) {
+    val filteredSorted = remember(allEntries, enabledSources, query, sortMode, selectedMetric) {
         val q = query.trim().lowercase(Locale.GERMANY)
         val filtered = allEntries.filter { entry ->
-            val sourceMatches = selectedSource == StationSourceFilter.ALL || entry.source == selectedSource
+            val sourceMatches = entry.source in enabledSources
             val queryMatches = q.isEmpty() ||
                 entry.name.lowercase(Locale.GERMANY).contains(q) ||
                 entry.subtitle.lowercase(Locale.GERMANY).contains(q) ||
@@ -603,7 +604,7 @@ internal fun StationListSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Stationen",
+                text = "Stationen (${filteredSorted.size})",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -655,8 +656,9 @@ internal fun StationListSheet(
             }
         }
 
-        // Source Filter Strip: Klimanetz (primary selected), Alle, RWTH, DWD, EDKA, NRW, Region, Community
+        // Source strip: tri-state "Alle" master toggle, then one toggle per source (synced with the map's station layers)
         val filterShapeSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
+        val noSourceEnabled = enabledSources.isEmpty()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -664,9 +666,53 @@ internal fun StationListSheet(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StationSourceFilter.entries.forEach { source ->
+            val masterBg by animateColorAsState(
+                targetValue = if (allSourcesEnabled) cs.primaryContainer else Color.Transparent,
+                label = "srcAllBg"
+            )
+            val masterFg by animateColorAsState(
+                targetValue = if (allSourcesEnabled) cs.onPrimaryContainer else cs.primary,
+                label = "srcAllFg"
+            )
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(masterBg)
+                    .border(1.5.dp, cs.primary, CircleShape)
+                    .clickable { onSetAllSources(!allSourcesEnabled) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = when {
+                        allSourcesEnabled -> Icons.Default.DoneAll
+                        noSourceEnabled -> Icons.Default.Public
+                        else -> Icons.Default.Remove
+                    },
+                    contentDescription = if (allSourcesEnabled) "Alle Quellen abwählen" else "Alle Quellen auswählen",
+                    tint = masterFg,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Alle (${countsBySource[StationSourceFilter.ALL] ?: 0})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = masterFg,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(cs.outlineVariant)
+            )
+            StationSourceFilter.entries.filter { it != StationSourceFilter.ALL && it !in hiddenSources }.forEach { source ->
                 val count = countsBySource[source] ?: 0
-                val sel = selectedSource == source
+                val sel = source in enabledSources
                 val radius by animateDpAsState(
                     targetValue = if (sel) 16.dp else 11.dp,
                     animationSpec = filterShapeSpring,
@@ -685,7 +731,7 @@ internal fun StationListSheet(
                         .height(36.dp)
                         .clip(RoundedCornerShape(radius))
                         .background(bg)
-                        .clickable { selectedSource = source }
+                        .clickable { onToggleSource(source) }
                         .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -708,61 +754,101 @@ internal fun StationListSheet(
             }
         }
 
-        // Source attribution banner when filtering by a specific external source
-        val bannerTitle = selectedSource.bannerTitle
-        val bannerDesc = selectedSource.bannerDesc
-        val bannerUrl = selectedSource.bannerUrl
-        if (bannerTitle != null && bannerUrl != null) {
+        // Collapsible reference list of the data sources currently in use
+        val activeSources = StationSourceFilter.entries
+            .filter { it in enabledSources }
+            .flatMap { src -> src.links.map { src to it } }
+        if (activeSources.isNotEmpty()) {
+            var sourcesExpanded by remember { mutableStateOf(false) }
             Surface(
-                onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, bannerUrl.toUri()).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }
-                },
                 shape = RoundedCornerShape(14.dp),
                 color = cs.surfaceContainerLow,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = selectedSource.icon,
-                        contentDescription = null,
-                        tint = cs.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = bannerTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { sourcesExpanded = !sourcesExpanded }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(17.dp)
                         )
-                        if (bannerDesc != null) {
-                            Text(
-                                text = bannerDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
+                        Text(
+                            text = "Verwendete Quellen (${activeSources.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (sourcesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (sourcesExpanded) "Quellen einklappen" else "Quellen ausklappen",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (sourcesExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            activeSources.forEach { (src, link) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, link.url.toUri()).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = src.icon,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = link.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = link.desc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = "Quelle öffnen",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Quelle öffnen",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
         }
-
         TextField(
             value = query,
             onValueChange = { query = it },
@@ -857,8 +943,13 @@ internal fun StationListSheet(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (query.isNotBlank()) "Keine passenden Stationen gefunden." else "Daten werden geladen …",
+                    text = when {
+                        enabledSources.isEmpty() -> "Keine Quelle ausgewählt.\nWähle oben mindestens eine Quelle."
+                        query.isNotBlank() -> "Keine passenden Stationen gefunden."
+                        else -> "Daten werden geladen …"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                     color = cs.onSurfaceVariant
                 )
             }
@@ -872,6 +963,7 @@ internal fun StationListSheet(
                 itemsIndexed(filteredSorted, key = { _, e -> e.uniqueKey }) { index, entry ->
                     SegmentedListItem(
                         onClick = entry.onClick,
+                        onLongClick = { onIgnoreStation(entry.name) },
                         shapes = ListItemDefaults.segmentedShapes(index, filteredSorted.size),
                         colors = ListItemDefaults.segmentedColors(
                             containerColor = cs.surfaceContainerLow
@@ -899,12 +991,30 @@ internal fun StationListSheet(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 if (entry.trailingPrimary.isNotEmpty()) {
-                                    Text(
-                                        text = entry.trailingPrimary,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = entry.trailingColor
-                                    )
+                                    // Trend arrow gets its own fixed-width slot so values line up across rows
+                                    val raw = entry.trailingPrimary
+                                    val arrow = raw.lastOrNull()?.takeIf { it == '↗' || it == '↘' || it == '→' }
+                                    val valueText = if (arrow != null) raw.dropLast(1).trimEnd() else raw
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = valueText,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = entry.trailingColor
+                                        )
+                                        if (selectedMetric == MapMetric.TEMPERATURE) {
+                                            Box(modifier = Modifier.width(22.dp), contentAlignment = Alignment.CenterEnd) {
+                                                if (arrow != null) {
+                                                    Text(
+                                                        text = arrow.toString(),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = entry.trailingColor
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 entry.trailingBadge?.let { (txt, col) ->
                                     Surface(
@@ -940,8 +1050,7 @@ internal fun StationListSheet(
                                     StationSourceFilter.DWD -> SubtleDwdPill()
                                     StationSourceFilter.EDKA -> SubtleEdkaPill()
                                     StationSourceFilter.NRW -> SubtleNrwPill()
-                                    StationSourceFilter.REGION -> SubtleMeteoPill()
-                                    StationSourceFilter.COMMUNITY -> SubtleCommunityPill()
+                                                            StationSourceFilter.COMMUNITY -> SubtleCommunityPill()
                                     else -> Unit
                                 }
                                 if (entry.isPinned) {
