@@ -1,22 +1,13 @@
 # Changelog
 
-## v1.3.0-beta.3
-- **Quellen-Auswahl überall synchron:** Die Stationsliste hat jetzt einen „Alle“-Schalter plus je einen Schalter pro Quelle (Klimanetz, NRW, RWTH, DWD, EDKA, Community) – synchron mit den Karten-Ebenen. „Mein Aachen“, Statistiken und Anzahl berücksichtigen nur die gewählten Quellen. NO₂-Passivsammler gehören wieder zu NRW, „Meteo AC“ wurde entfernt, ausklappbare Liste der verwendeten Quellen (RWTH gebündelt).
-- **Stationen & Werte ignorieren:** Fehlerhafte Stationen oder einzelne Messwerte lassen sich überall ausblenden (Karte, Listen, Widgets, Warnungen), mit Quellen-Filter, „Nur ignorierte“ und der Möglichkeit, ganze Quellen aus der App zu entfernen. Direkt erreichbar über einen Knopf am Ende jeder Stationsansicht oder per langem Druck in der Stationsliste. Sensor #12935 (Feinstaub) ist standardmäßig ausgeblendet.
-- **Einheitliche Stationsansichten:** Alle Quellen nutzen denselben Kopf, dieselben Karten, Icons und Rahmen; Community-Sensoren zeigen Klimakarten, der NRW-Luftqualitätsverlauf ist wie die anderen Verläufe gestaltet und bietet einen Stationsvergleich.
-- **„Mein Aachen“ & Liste:** Umschalter GPS/Pin wie im Widget, Stand als Aktualisieren-Knopf, aufgeräumter Kopf, Wischen nach unten schließt die Ansichten, Trendpfeile in der Liste sauber ausgerichtet.
-- **Neue Klima-Warnungen:** Optional für amtliche DWD-Warnungen, Starkregen, Luftqualität, Schwüle und starke Sonneneinstrahlung.
-- **App-Updates:** Das Update-Icon springt direkt zu „App-Updates“, Hinweis auf neuere Betas und Installation anderer Versionen (ältere nur nach Deinstallation).
-- **Sonstiges:** Icons für Auto/Hell/Dunkel und weitere Einstellungen, GitHub-Symbol, Feinschliff.
-## v1.3.0-beta.2
-- **Absturz behoben (RWTH Klimageo):** Die Live-Auswertung der Stationen Hörn & Wildenhof nutzt keine ML-Kit-Texterkennung mehr, sondern einen leichtgewichtigen eigenen Ziffernerkenner (offline, ohne externe Abhängigkeit) – die App stürzt dadurch nicht mehr ab und wird kleiner.
-
-## v1.3.0-beta.1
-- **RWTH Aachen (Physikzentrum & Klimageo mit Live-OCR):** Integration der Wetterstation am Physikzentrum (Campus Melaten inkl. Niederschlag, Luftdruck NN & 24h-/30T-Verlauf) sowie beider Klimageo-Stationen (**Aachen-Hörn** & **Woffelsbach-Wildenhof / Rursee**) mit lokaler Texterkennung (ML Kit OCR) direkt aus den 10-Minuten-Messgrafiken – als Live-Kartenmarker, in der Liste und fürs Widget anpinnbar.
-- **DWD Open Data, Warnungen, Pollen/UV & Regenradar:** Neue DWD-Referenzstation **Aachen-Orsbach (ID 15000)** inkl. Verlauf, Bewölkung & Sichtweite, amtliche **DWD-Wetterwarnungen** für Aachen, **Pollenflug- & UV-Index** in *Mein Aachen* sowie animierbares **Regenradar-Overlay** (RainViewer, 512 px mit weicher Zoom-Skalierung für alle Zoomstufen).
-- **Weitere regionale Datenquellen:** Automatisierte Flugplatzwetter-Daten **Flugplatz Aachen-Merzbrück (EDKA)**, bürgerwissenschaftliche Feinstaub- & Klimasensoren von **Sensor.Community** sowie regionale Frühwerte & Tagesbericht von **Meteo Aachen**.
-- **10 globale Messwerte & Ausblenden/Ausgrauen:** Erweiterte, horizontal scrollbare Messwert-Auswahl um **PM10**, **PM2.5**, **NO₂**, **Regen** und **Druck** – synchronisiert mit *Mein Aachen* und der Stationsliste. Stationen ohne den gewählten Messwert werden standardmäßig ausgeblendet (unter **Einstellungen → Karte & App** auf *Ausgrauen* umstellbar).
-- **Nahtlose Ansichten, kompaktere Ebenen & Quellen-Filter:** *Mein Aachen* und die *Stationsliste* öffnen direkt unterhalb des sichtbaren Karten-Headers; die Stationsliste bietet *Alle* an erster Stelle, Quellen-Filter inkl. Klimanetz-Quellenbanner und dynamisch an den Messwert angepasste Sortier-Filter. Im Schnellmenü sind die 6 Karten als kompaktes 2×3-Raster gruppiert, Ebenen klar in **Anzeige-Ebenen** (inkl. ausblendbarer **Pins**) und **Stationen** (inkl. **Klima AC**) getrennt, und Verbindungslinien zeigen nur noch zu sichtbaren Stationen.
+## v1.3.0
+- **Neue Datenquellen:** RWTH (Physikzentrum & Klimageo mit Live-OCR), DWD inkl. Wetterwarnungen, Pollen/UV & Regenradar, Flugplatz EDKA und Sensor.Community – mit 10 Messwerten (u. a. PM10, PM2.5, NO₂, Regen, Druck).
+- **Quellen-Auswahl:** Karte, Stationsliste und „Mein Aachen“ nutzen dieselbe Quellen-Auswahl; Quellen lassen sich komplett aus der App entfernen.
+- **Stationen & Werte ignorieren:** Fehlerhafte Stationen oder einzelne Messwerte lassen sich überall ausblenden – auch direkt aus jeder Stationsansicht.
+- **Einheitliche Stationsansichten** mit Icons und Stationsvergleich auch für Luftqualität (NRW).
+- **„Mein Aachen“:** Umschalter GPS/Pin, Aktualisieren-Knopf, Schließen per Wischen.
+- **Neue Warnungen** (optional): DWD, Starkregen, Luftqualität, Schwüle, starke Sonne.
+- **App-Updates:** Direktsprung zu den Update-Einstellungen, Hinweis auf Betas und Installation anderer Versionen.
 
 ## v1.2.0
 - **Material 3 Expressive Redesign & Schnellmenü:** Überarbeiteter Karten-Header mit App-Logo als Info-Button, vernetzte Auswahlleisten, kompaktes Schnellmenü direkt im Header für Hintergrundkarte, Kartenstil (*Auto/Hell/Dunkel*), Farbskala (*Fest/Relativ/Verlauf*) und alle Karten-Ebenen sowie sanfte Screen-Übergänge.
