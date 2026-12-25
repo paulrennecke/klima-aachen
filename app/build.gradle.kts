@@ -23,7 +23,7 @@ android {
     defaultConfig {
         applicationId = "de.paulrennecke.klimaaachen"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 13
         versionName = "1.3.1"
     }
@@ -58,7 +58,22 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "false")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -102,14 +117,28 @@ androidComponents {
     }
 }
 
-// Also produce a stable filename (klima-aachen.apk) for direct latest-release GitHub download links
-tasks.matching { it.name == "assembleRelease" }.configureEach {
+// Produce stable artifact filenames for GitHub Releases (klima-aachen.apk) and Google Play (klima-aachen-play.aab)
+tasks.matching { it.name == "assembleGithubRelease" }.configureEach {
     doLast {
-        val releaseDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
-        val builtApk = File(releaseDir, "klima-aachen-release.apk")
+        val releaseDir = layout.buildDirectory.dir("outputs/apk/github/release").get().asFile
+        val builtApk = File(releaseDir, "klima-aachen-github-release.apk")
         val stableApk = File(releaseDir, "klima-aachen.apk")
         if (builtApk.exists()) {
             builtApk.copyTo(stableApk, overwrite = true)
+            val legacyDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+            legacyDir.mkdirs()
+            builtApk.copyTo(File(legacyDir, "klima-aachen.apk"), overwrite = true)
+        }
+    }
+}
+
+tasks.matching { it.name == "bundlePlayRelease" }.configureEach {
+    doLast {
+        val bundleDir = layout.buildDirectory.dir("outputs/bundle/playRelease").get().asFile
+        val builtAab = File(bundleDir, "klima-aachen-play-release.aab")
+        val stableAab = File(bundleDir, "klima-aachen-play.aab")
+        if (builtAab.exists()) {
+            builtAab.copyTo(stableAab, overwrite = true)
         }
     }
 }

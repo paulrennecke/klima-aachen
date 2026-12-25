@@ -46,15 +46,16 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build release APK
+      - name: Build GitHub APK & Play Store AAB
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease --no-daemon
 
-      - name: Verify APK exists
+      - name: Verify release artifacts exist
         if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
         run: |
-          ls -lh app/build/outputs/apk/release/klima-aachen.apk
+          ls -lh app/build/outputs/apk/github/release/klima-aachen.apk
+          ls -lh app/build/outputs/bundle/playRelease/klima-aachen-play.aab
 
       - name: Prepare release notes
         if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
@@ -116,4 +117,6 @@ jobs:
           body_path: release_notes.md
           generate_release_notes: false
           prerelease: ${{ contains(github.ref_name, '-') }}
-          files: app/build/outputs/apk/release/klima-aachen.apk
+          files: |
+            app/build/outputs/apk/github/release/klima-aachen.apk
+            app/build/outputs/bundle/playRelease/klima-aachen-play.aab

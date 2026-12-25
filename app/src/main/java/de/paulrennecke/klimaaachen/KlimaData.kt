@@ -657,6 +657,14 @@ object KlimaStore {
         prefs(c).edit().putBoolean("widgetPinPromptDontAskAgain", dismissed).commit()
     }
 
+    fun hasShownBackgroundLocationPrompt(c: Context): Boolean =
+        prefs(c).getBoolean("hasShownBackgroundLocationPrompt", false)
+
+    @SuppressLint("ApplySharedPref")
+    fun setHasShownBackgroundLocationPrompt(c: Context, shown: Boolean) {
+        prefs(c).edit().putBoolean("hasShownBackgroundLocationPrompt", shown).commit()
+    }
+
     // --- Map Color Scale & Relative Gradient Overlay ---
     fun isMapRelativeScale(c: Context): Boolean =
         prefs(c).getBoolean("mapRelativeScale", true)

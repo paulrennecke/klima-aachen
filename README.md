@@ -7,7 +7,7 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 ## Download & Installation
 
 👉 **[klima-aachen.apk herunterladen (neueste Version)](https://github.com/paulrennecke/klima-aachen/releases/latest/download/klima-aachen.apk)**  
-[Alle Releases & Beta-Versionen](https://github.com/paulrennecke/klima-aachen/releases) · [Changelog](CHANGELOG.md)
+[Alle Releases & Beta-Versionen](https://github.com/paulrennecke/klima-aachen/releases) · [Changelog](CHANGELOG.md) · [Datenschutzerklärung](https://paulrennecke.github.io/klima-aachen/privacy.html)
 
 1. `klima-aachen.apk` auf dem Android-Smartphone öffnen.
 2. Einmalig „Aus dieser Quelle installieren“ erlauben.
@@ -78,19 +78,24 @@ Inoffizielle Android-App und Homescreen-Widget für das offene Klimamessnetz der
 <details>
 <summary><strong>Entwicklung & Build</strong></summary>
 
-- **Android:** Min SDK 26 (Android 8.0) · Target SDK 34 · Compile SDK 37.1
+- **Android:** Min SDK 26 (Android 8.0) · Target SDK 36 · Compile SDK 37.1
+- **Build-Flavors:** `github` (mit In-App-Updater & `REQUEST_INSTALL_PACKAGES`) und `play` (Google-Play-Variante ohne Selbst-Updater)
 - **Stack:** Kotlin, Jetpack Compose (Material 3 Expressive), Jetpack Glance 1.2, WorkManager 2.12, osmdroid
 - **Application ID:** `de.paulrennecke.klimaaachen`
 
 ```bash
-# Debug-APK bauen
-./gradlew :app:assembleDebug
+# Debug-APK bauen (GitHub- oder Play-Variante)
+./gradlew :app:assembleGithubDebug
+./gradlew :app:assemblePlayDebug
 
-# Signierte Release-APK bauen (erfordert lokale keystore.properties)
-./gradlew :app:assembleRelease
+# Signierte GitHub-Release-APK bauen (mit In-App-Updater)
+./gradlew :app:assembleGithubRelease
+
+# Signiertes Google-Play-App-Bundle (.aab, ohne In-App-Updater) bauen
+./gradlew :app:bundlePlayRelease
 ```
 
-APKs landen unter `app/build/outputs/apk/debug/` bzw. `release/`. Releases (inkl. Beta-Tags wie `v1.3.0-beta.3`) werden automatisch über GitHub Actions gebaut und veröffentlicht.
+Artefakte landen unter `app/build/outputs/apk/github/release/klima-aachen.apk` bzw. `app/build/outputs/bundle/playRelease/klima-aachen-play.aab`. Releases (inkl. Beta-Tags wie `v1.3.0-beta.3`) werden automatisch über GitHub Actions gebaut und veröffentlicht.
 
 </details>
 

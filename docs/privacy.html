@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Datenschutzerklärung – Klima Aachen</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f9f8;
+      --card: #ffffff;
+      --text: #191c1b;
+      --muted: #505855;
+      --accent: #006a60;
+      --border: #dfe5e2;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101413;
+        --card: #181d1c;
+        --text: #e1e3e1;
+        --muted: #a8b0ad;
+        --accent: #80d5c8;
+        --border: #2a312f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 24px;
+    }
+    h1 { margin-top: 0; font-size: 1.8rem; }
+    h2 { margin-top: 28px; font-size: 1.2rem; color: var(--accent); }
+    p, li { color: var(--text); }
+    .meta { color: var(--muted); font-size: 0.92rem; margin-bottom: 20px; }
+    a { color: var(--accent); }
+    .box {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin: 16px 0;
+    }
+    hr { border: none; border-top: 1px solid var(--border); margin: 32px 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Datenschutzerklärung – Klima Aachen</h1>
+    <p class="meta">Stand: 2026 · App-Paket: <code>de.paulrennecke.klimaaachen</code></p>
+
+    <div class="box">
+      <strong>Kurzfassung:</strong> Klima Aachen benötigt kein Nutzerkonto, enthält keine Werbung,
+      nutzt kein Tracking bzw. keine Analyse-SDKs und überträgt deinen Standort weder an eigene
+      Server noch an Dritte. Alle Standort-Berechnungen erfolgen ausschließlich lokal auf deinem Gerät.
+    </div>
+
+    <h2>1. Verantwortlicher</h2>
+    <p>
+      <strong>Paul Rennecke</strong><br />
+      E-Mail: <a href="mailto:paul.rennecke@gmail.com">paul.rennecke@gmail.com</a><br />
+      Projekt-Repository: <a href="https://github.com/paulrennecke/klima-aachen">github.com/paulrennecke/klima-aachen</a>
+    </p>
+    <p>
+      <em>Hinweis:</em> Klima Aachen ist ein privates, inoffizielles Open-Source-Projekt und kein
+      offizielles Angebot der Stadt Aachen, des LANUK NRW oder des Deutschen Wetterdienstes (DWD).
+    </p>
+
+    <h2>2. Standortdaten (Vordergrund &amp; Hintergrund)</h2>
+    <p>
+      Die App kann – ausschließlich nach deiner ausdrücklichen Zustimmung – auf den Gerätestandort
+      zugreifen (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code> sowie optional
+      <code>ACCESS_BACKGROUND_LOCATION</code>):
+    </p>
+    <ul>
+      <li>
+        <strong>Vordergrund-Standort:</strong> Zeigt deine Position auf der Karte an und ermittelt
+        die nächstgelegenen Messstationen im Raum Aachen.
+      </li>
+      <li>
+        <strong>Hintergrund-Standort (optional):</strong> Ermöglicht es, das Homescreen-Widget und
+        optionale Schwellenwert-Warnungen (z.&nbsp;B. Hitze, Frost, Windböen) automatisch mit den
+        nächstgelegenen Stationen zu aktualisieren – auch wenn die App geschlossen ist oder nicht
+        verwendet wird.
+      </li>
+      <li>
+        <strong>Ausschließlich lokale Verarbeitung:</strong> Deine GPS-Koordinaten werden nur lokal
+        auf deinem Smartphone genutzt (u.&nbsp;a. zwischengespeichert in den App-Einstellungen für das
+        Widget) und <strong>nicht an Server des Entwicklers oder Dritte übermittelt</strong>.
+      </li>
+      <li>
+        <strong>Freiwilligkeit:</strong> Du kannst die Standortberechtigung jederzeit verweigern oder
+        in den Android-Systemeinstellungen widerrufen und stattdessen einen manuellen Standort-Pin
+        auf der Karte verwenden.
+      </li>
+    </ul>
+
+    <h2>3. Benachrichtigungen</h2>
+    <p>
+      Sofern du optionale Klima-Warnungen aktivierst, bittet die App um die Berechtigung
+      <code>POST_NOTIFICATIONS</code>, um lokale Warnmeldungen auf deinem Gerät anzuzeigen. Es werden
+      keine Push-Dienste (z.&nbsp;B. Firebase Cloud Messaging) und keine Geräte-Token verwendet.
+    </p>
+
+    <h2>4. Abruf öffentlicher Mess- und Kartendaten (Internetzugriff)</h2>
+    <p>
+      Zur Darstellung aktueller Messwerte, Verläufe und Kartenkacheln lädt die App Daten direkt von
+      öffentlich zugänglichen Open-Data-Schnittstellen. Dabei wird technisch bedingt deine IP-Adresse
+      an den jeweiligen Datenanbieter übermittelt:
+    </p>
+    <ul>
+      <li><strong>Stadt Aachen / regio iT:</strong> Klimamessnetz, Stadtplan, Baumkataster &amp; Stadtbezirke</li>
+      <li><strong>LANUK NRW (LuftQualität.NRW):</strong> Luftqualitäts- und Niederschlagsdaten</li>
+      <li><strong>Deutscher Wetterdienst (DWD Open Data) &amp; Bright Sky:</strong> Wetterstation Aachen-Orsbach, amtliche Wetterwarnungen, Pollenflug &amp; UV-Index</li>
+      <li><strong>Kartenanbieter:</strong> OpenStreetMap, BKG (TopPlusOpen / Basemap.de), Land NRW / Geobasis NRW (Luftbild DOP)</li>
+      <li><strong>Optionale, erst nach Aktivierung in den Einstellungen genutzte Quellen:</strong> RWTH Aachen (Physikzentrum &amp; Klimageo), Flugplatz Aachen-Merzbrück (EDKA), Sensor.Community</li>
+      <li><strong>Nur GitHub-Edition (nicht Google Play):</strong> GitHub API / GitHub Releases zur Prüfung und zum Download von App-Updates</li>
+    </ul>
+
+    <h2>5. Lokale Speicherung &amp; Löschung</h2>
+    <p>
+      App-Einstellungen, gewählte Quellen, ausgeblendete/angepinnte Stationen, Widget-Konfigurationen
+      sowie zwischengespeicherte Messwerte und Kartenkacheln werden ausschließlich lokal im privaten
+      App-Speicher deines Geräts gespeichert. Durch Löschen der App-Daten oder Deinstallation der App
+      werden sämtliche lokal gespeicherten Daten vollständig entfernt.
+    </p>
+
+    <h2>6. Keine Datenweitergabe, kein Tracking, keine Werbung</h2>
+    <p>
+      Es findet keine Weitergabe personenbezogener Daten an Dritte, kein Verkauf von Daten, kein
+      Nutzer-Tracking und keine Einbindung von Werbe- oder Analyse-Netzwerken statt.
+    </p>
+
+    <h2>7. Deine Rechte &amp; Kontakt</h2>
+    <p>
+      Bei Fragen zum Datenschutz in Klima Aachen erreichst du den Entwickler jederzeit per E-Mail unter
+      <a href="mailto:paul.rennecke@gmail.com">paul.rennecke@gmail.com</a>.
+    </p>
+
+    <hr />
+
+    <h2>Privacy Policy Summary (English)</h2>
+    <p>
+      <strong>Klima Aachen</strong> (<code>de.paulrennecke.klimaaachen</code>) is a private,
+      unofficial open-source Android app maintained by <strong>Paul Rennecke</strong>
+      (<a href="mailto:paul.rennecke@gmail.com">paul.rennecke@gmail.com</a>). It requires no user
+      account, displays no ads, uses no analytics or tracking SDKs, and never shares personal data
+      with third parties.
+    </p>
+    <p>
+      If granted by the user, foreground and optional background location access
+      (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code>,
+      <code>ACCESS_BACKGROUND_LOCATION</code>) is used solely on-device to identify the nearest
+      weather stations for the map, homescreen widgets, and local threshold alerts even when the app
+      is closed or not in use. Location coordinates are never transmitted to any server.
+    </p>
+  </main>
+</body>
+</html>

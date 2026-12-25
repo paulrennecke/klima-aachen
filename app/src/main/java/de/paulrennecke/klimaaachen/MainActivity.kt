@@ -111,6 +111,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Park
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -243,8 +244,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private var permissionTrigger by mutableIntStateOf(0)
+    private var showBackgroundLocationDisclosure by mutableStateOf(false)
     private var pendingIntent by mutableStateOf<Intent?>(null)
     private var intentSeq by mutableIntStateOf(0)
+
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        permissionTrigger++
+        UpdateWorker.schedule(this)
+        UpdateWorker.refreshNow(this)
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -252,11 +262,25 @@ class MainActivity : ComponentActivity() {
         permissionTrigger++
         UpdateWorker.schedule(this)
         UpdateWorker.refreshNow(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            hasLocationPermission() &&
+            !hasBackgroundLocationPermission() &&
+            !KlimaStore.hasShownBackgroundLocationPrompt(this)
+        ) {
+            showBackgroundLocationDisclosure = true
+        }
     }
 
     private fun hasLocationPermission(): Boolean =
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasBackgroundLocationPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else {
+            hasLocationPermission()
+        }
 
     @SuppressLint("MissingPermission")
     private fun requestCurrentGpsLocation(onLocation: (GeoPoint) -> Unit) {
@@ -459,6 +483,7 @@ class MainActivity : ComponentActivity() {
                 var isCheckingUpdate by remember { mutableStateOf(false) }
 
                 fun checkForUpdatesManually() {
+                    if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
                     if (isCheckingUpdate) return
                     scope.launch {
                         isCheckingUpdate = true
@@ -827,8 +852,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Silent background update check on app start; only notify when a newer release exists
+                // Silent background update check on app start (GitHub flavor only); only notify when a newer release exists
                 LaunchedEffect(Unit) {
+                    if (!BuildConfig.ENABLE_IN_APP_UPDATER) return@LaunchedEffect
                     when (val res = AppUpdater.checkForUpdate(this@MainActivity)) {
                         is UpdateCheckResult.UpdateAvailable -> {
                             availableUpdate = res
@@ -2393,7 +2419,22 @@ class MainActivity : ComponentActivity() {
                         settingsOpenSeq = settingsOpenSeq,
                         locationRefreshKey = widgetPinsVersion,
                         isCheckingUpdate = isCheckingUpdate,
-                        hasAvailableUpdate = availableUpdate != null,
+                        hasAvailableUpdate = BuildConfig.ENABLE_IN_APP_UPDATER && availableUpdate != null,
+                        hasBackgroundLocationPermission = remember(permissionTrigger, showSettings) {
+                            hasBackgroundLocationPermission()
+                        },
+                        onRequestBackgroundLocation = {
+                            if (!hasLocationPermission()) {
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            } else {
+                                showBackgroundLocationDisclosure = true
+                            }
+                        },
                         onBack = { showSettings = false },
                         onCheckForUpdate = { checkForUpdatesManually() },
                         ignoredCount = remember(ignoreVersion) { StationIgnores.ignoredCount() },
@@ -3014,7 +3055,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val pendingUpdate = availableUpdate
-                if (showUpdateDialog && pendingUpdate != null) {
+                if (BuildConfig.ENABLE_IN_APP_UPDATER && showUpdateDialog && pendingUpdate != null) {
                     AppUpdateDialog(
                         update = pendingUpdate,
                         onSwitchToPreRelease = { beta ->
@@ -3024,6 +3065,20 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         onDismiss = { showUpdateDialog = false }
+                    )
+                }
+
+                if (showBackgroundLocationDisclosure && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    BackgroundLocationDisclosureDialog(
+                        onContinue = {
+                            KlimaStore.setHasShownBackgroundLocationPrompt(this@MainActivity, true)
+                            showBackgroundLocationDisclosure = false
+                            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        },
+                        onDismiss = {
+                            KlimaStore.setHasShownBackgroundLocationPrompt(this@MainActivity, true)
+                            showBackgroundLocationDisclosure = false
+                        }
                     )
                 }
 
@@ -5748,6 +5803,8 @@ fun SettingsScreen(
     locationRefreshKey: Int = 0,
     isCheckingUpdate: Boolean = false,
     hasAvailableUpdate: Boolean = false,
+    hasBackgroundLocationPermission: Boolean = true,
+    onRequestBackgroundLocation: () -> Unit = {},
     onBack: () -> Unit,
     onCheckForUpdate: () -> Unit = {},
     ignoredCount: Int = 0,
@@ -6061,36 +6118,38 @@ fun SettingsScreen(
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = {
-                                jumpToAppUpdatesTick++
-                                onCheckForUpdate()
-                            },
-                            enabled = !isCheckingUpdate
-                        ) {
-                            if (isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Box {
-                                    Icon(
-                                        imageVector = Icons.Default.SystemUpdate,
-                                        contentDescription = "Nach Updates suchen",
-                                        tint = if (hasAvailableUpdate) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            LocalContentColor.current
-                                        }
+                        if (BuildConfig.ENABLE_IN_APP_UPDATER) {
+                            IconButton(
+                                onClick = {
+                                    jumpToAppUpdatesTick++
+                                    onCheckForUpdate()
+                                },
+                                enabled = !isCheckingUpdate
+                            ) {
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
                                     )
-                                    if (hasAvailableUpdate) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(8.dp)
-                                                .background(MaterialTheme.colorScheme.error, CircleShape)
+                                } else {
+                                    Box {
+                                        Icon(
+                                            imageVector = Icons.Default.SystemUpdate,
+                                            contentDescription = "Nach Updates suchen",
+                                            tint = if (hasAvailableUpdate) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                LocalContentColor.current
+                                            }
                                         )
+                                        if (hasAvailableUpdate) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(8.dp)
+                                                    .background(MaterialTheme.colorScheme.error, CircleShape)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -6656,6 +6715,48 @@ fun SettingsScreen(
                                     ) {
                                         Text("Standard-Pin")
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.GpsFixed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Hintergrund-Standort (GPS)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "Für automatische GPS-Widget-Updates auch bei geschlossener App.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onRequestBackgroundLocation,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Einrichten", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -7291,6 +7392,49 @@ fun SettingsScreen(
                 )
 
                 if (alertsEnabled) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.GpsFixed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Hintergrund-Standort für GPS-Warnungen",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "Ermöglicht Warnungen für deinen aktuellen GPS-Standort auch im Hintergrund.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onRequestBackgroundLocation,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Einrichten", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
                     if (updateIntervalMin == 0) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -8355,7 +8499,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = "App-Updates",
+                                    text = if (BuildConfig.ENABLE_IN_APP_UPDATER) "App-Updates" else "App & Version",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -8367,78 +8511,86 @@ fun SettingsScreen(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = "Vorabversionen (Beta) erhalten",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Auch Pre-Releases zum Testen neuer Funktionen über GitHub prüfen.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (BuildConfig.ENABLE_IN_APP_UPDATER) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "Vorabversionen (Beta) erhalten",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Auch Pre-Releases zum Testen neuer Funktionen über GitHub prüfen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = includePreReleases,
+                                    onCheckedChange = { enabled ->
+                                        includePreReleases = enabled
+                                        KlimaStore.setIncludePreReleases(context, enabled)
+                                    }
                                 )
                             }
-                            Switch(
-                                checked = includePreReleases,
-                                onCheckedChange = { enabled ->
-                                    includePreReleases = enabled
-                                    KlimaStore.setIncludePreReleases(context, enabled)
-                                }
-                            )
-                        }
 
-                        OutlinedButton(
-                            onClick = onCheckForUpdate,
-                            enabled = !isCheckingUpdate,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Prüfe …")
-                            } else {
+                            OutlinedButton(
+                                onClick = onCheckForUpdate,
+                                enabled = !isCheckingUpdate,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Prüfe …")
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Jetzt nach Updates suchen")
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    showVersionList = true
+                                    if (installableReleases == null && !isLoadingVersions) {
+                                        versionScope.launch {
+                                            isLoadingVersions = true
+                                            versionListError = null
+                                            AppUpdater.fetchInstallableReleases(context)
+                                                .onSuccess { installableReleases = it }
+                                                .onFailure { versionListError = it.localizedMessage ?: "Versionen konnten nicht geladen werden." }
+                                            isLoadingVersions = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = Icons.Default.SystemUpdate,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Jetzt nach Updates suchen")
+                                Text("Andere Versionen installieren")
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                showVersionList = true
-                                if (installableReleases == null && !isLoadingVersions) {
-                                    versionScope.launch {
-                                        isLoadingVersions = true
-                                        versionListError = null
-                                        AppUpdater.fetchInstallableReleases(context)
-                                            .onSuccess { installableReleases = it }
-                                            .onFailure { versionListError = it.localizedMessage ?: "Versionen konnten nicht geladen werden." }
-                                        isLoadingVersions = false
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SystemUpdate,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        } else {
+                            Text(
+                                text = "App-Updates werden automatisch über den Google Play Store bereitgestellt.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Andere Versionen installieren")
                         }
 
                         Surface(
@@ -8560,6 +8712,60 @@ fun SettingsScreen(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, AppUpdater.PRIVACY_POLICY_URL.toUri()).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PrivacyTip,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Datenschutzerklärung",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "Standortdaten, lokale Verarbeitung & Open-Data-Abrufe",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Datenschutzerklärung öffnen",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
                                         Intent(Intent.ACTION_VIEW, AppUpdater.REPO_URL.toUri()).apply {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
@@ -8636,7 +8842,7 @@ fun SettingsScreen(
         }
     }
 
-    if (showVersionList) {
+    if (BuildConfig.ENABLE_IN_APP_UPDATER && showVersionList) {
         ModalBottomSheet(
             onDismissRequest = { showVersionList = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -8731,11 +8937,13 @@ fun SettingsScreen(
         }
     }
 
-    versionToInstall?.let { rel ->
-        AppUpdateDialog(
-            update = UpdateCheckResult.UpdateAvailable(currentVersion = appVersion, release = rel),
-            onDismiss = { versionToInstall = null }
-        )
+    if (BuildConfig.ENABLE_IN_APP_UPDATER) {
+        versionToInstall?.let { rel ->
+            AppUpdateDialog(
+                update = UpdateCheckResult.UpdateAvailable(currentVersion = appVersion, release = rel),
+                onDismiss = { versionToInstall = null }
+            )
+        }
     }
 
     if (showChangelogSheet) {
@@ -9344,9 +9552,23 @@ fun InfoScreen(
                             )
 
                             ExternalLinkCard(
+                                icon = Icons.Default.PrivacyTip,
+                                title = "Datenschutzerklärung",
+                                description = "Informationen zum lokalen Umgang mit Standortdaten (inkl. Hintergrund-Standort für Widgets & Warnungen) und den genutzten Open-Data-Schnittstellen.",
+                                urlLabel = "paulrennecke.github.io/klima-aachen/privacy.html",
+                                onClick = {
+                                    openExternalUrl(AppUpdater.PRIVACY_POLICY_URL)
+                                }
+                            )
+
+                            ExternalLinkCard(
                                 icon = Icons.Default.SystemUpdate,
                                 title = "Quellcode & Releases (GitHub)",
-                                description = "Open-Source-Repository dieser App inkl. Changelog und Releases. App-Updates lassen sich unter Einstellungen → Karte & App konfigurieren.",
+                                description = if (BuildConfig.ENABLE_IN_APP_UPDATER) {
+                                    "Open-Source-Repository dieser App inkl. Changelog und Releases. App-Updates lassen sich unter Einstellungen → Karte & App konfigurieren."
+                                } else {
+                                    "Open-Source-Repository dieser App inkl. Quellcode und Changelog. Updates werden über den Google Play Store bereitgestellt."
+                                },
                                 urlLabel = "github.com/paulrennecke/klima-aachen",
                                 onClick = {
                                     openExternalUrl(AppUpdater.REPO_URL)
@@ -9741,6 +9963,58 @@ private fun SettingsToggleItem(
             )
         }
     }
+}
+
+@Composable
+private fun BackgroundLocationDisclosureDialog(
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.GpsFixed,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Standortzugriff im Hintergrund",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Klima Aachen erfasst Standortdaten, um dein Homescreen-Widget und Schwellenwert-Warnungen (z. B. Hitze, Frost, Windböen) automatisch mit den nächstgelegenen Wetterstationen zu aktualisieren – auch wenn die App geschlossen ist oder nicht verwendet wird.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Dein Standort wird ausschließlich lokal auf deinem Gerät zur Entfernungsberechnung genutzt und nicht an Server oder Dritte weitergegeben.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Ohne Hintergrund-Standort funktionieren die Live-Karte im Vordergrund sowie ein manuell gesetzter Standort-Pin weiterhin uneingeschränkt.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onContinue) {
+                Text("Weiter")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Nicht jetzt")
+            }
+        }
+    )
 }
 
 @Composable

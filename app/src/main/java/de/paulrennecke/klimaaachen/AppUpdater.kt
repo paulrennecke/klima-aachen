@@ -56,6 +56,7 @@ object AppUpdater {
     private const val GITHUB_OWNER = "paulrennecke"
     private const val GITHUB_REPO = "klima-aachen"
     const val REPO_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
+    const val PRIVACY_POLICY_URL = "https://paulrennecke.github.io/klima-aachen/privacy.html"
     private const val RELEASES_LIST_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=15"
     private const val UPDATES_SUBDIR = "updates"
