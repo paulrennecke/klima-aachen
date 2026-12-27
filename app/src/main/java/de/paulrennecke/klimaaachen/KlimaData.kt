@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -598,6 +599,29 @@ object KlimaStore {
         prefs(c).edit().putInt("alert_${alert.key}_value", v.coerceIn(alert.min, alert.max)).commit()
     }
 
+    fun isInAppDwdAlertsEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("inAppDwdAlertsEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setInAppDwdAlertsEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("inAppDwdAlertsEnabled", enabled).commit()
+    }
+
+    fun dismissedDwdAlertIds(c: Context): Set<String> =
+        prefs(c).getStringSet("dismissedDwdAlertIds", emptySet())?.toSet() ?: emptySet()
+
+    @SuppressLint("ApplySharedPref")
+    fun dismissDwdAlert(c: Context, alertId: String) {
+        if (alertId.isBlank()) return
+        val updated = dismissedDwdAlertIds(c) + alertId
+        prefs(c).edit().putStringSet("dismissedDwdAlertIds", updated).commit()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun clearDismissedDwdAlerts(c: Context) {
+        prefs(c).edit().remove("dismissedDwdAlertIds").commit()
+    }
+
     val DEFAULT_REMOVED_SOURCES: Set<String> = setOf("RWTH", "EDKA", "COMMUNITY")
 
     fun removedSources(c: Context): Set<String> {
@@ -1039,6 +1063,8 @@ object KlimaStore {
             .remove("alertFrostThresholdC")
             .remove("alertGustEnabled")
             .remove("alertGustThresholdMs")
+            .remove("inAppDwdAlertsEnabled")
+            .remove("dismissedDwdAlertIds")
             .remove("ignoredStations")
             .remove("ignoredMetrics")
             .remove("removedSources")
@@ -2213,7 +2239,8 @@ object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
             title: String,
             body: String,
             stationName: String?,
-            cooldownMs: Long = COOLDOWN_MS
+            cooldownMs: Long = COOLDOWN_MS,
+            dismissDwdAlertId: String? = null
         ) {
             val last = KlimaStore.lastAlertTimeMs(ctx, key)
             if ((now - last) < cooldownMs) return
@@ -2232,7 +2259,7 @@ object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_manual_pin)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -2240,9 +2267,22 @@ object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
-                .build()
+            if (!dismissDwdAlertId.isNullOrBlank()) {
+                val dismissIntent = Intent(ctx, DwdAlertDismissReceiver::class.java).apply {
+                    action = DwdAlertDismissReceiver.ACTION_DISMISS_DWD_ALERT
+                    putExtra(DwdAlertDismissReceiver.EXTRA_ALERT_ID, dismissDwdAlertId)
+                    putExtra(DwdAlertDismissReceiver.EXTRA_NOTIF_ID, notifId)
+                }
+                val dismissPi = PendingIntent.getBroadcast(
+                    ctx,
+                    notifId + 10000,
+                    dismissIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, "Warnung ignorieren", dismissPi)
+            }
             runCatching {
-                NotificationManagerCompat.from(ctx).notify(notifId, notification)
+                NotificationManagerCompat.from(ctx).notify(notifId, builder.build())
             }
         }
 
@@ -2377,6 +2417,7 @@ object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
 
         if (KlimaStore.isExtraAlertEnabled(ctx, ExtraAlert.DWD)) {
             val minLevel = KlimaStore.extraAlertValue(ctx, ExtraAlert.DWD)
+            val dismissedIds = KlimaStore.dismissedDwdAlertIds(ctx)
             fun level(severity: String): Int = when (severity.lowercase(Locale.ROOT)) {
                 "minor" -> 1
                 "moderate" -> 2
@@ -2385,19 +2426,45 @@ object KlimaAlertNotifier {    private const val CHANNEL_ID = "klima_alerts"
                 else -> 0
             }
             val worst = runCatching { DwdAlertsApi.getAachenAlerts() }.getOrDefault(emptyList())
-                .filter { level(it.severity) >= minLevel }
+                .filter { it.id !in dismissedIds && level(it.severity) >= minLevel }
                 .maxByOrNull { level(it.severity) }
             if (worst != null) {
                 postAlert(
                     key = "dwd_${worst.id}",
-                    notifId = 2008,
+                    notifId = DWD_NOTIF_ID,
                     title = "DWD: ${worst.eventDe}",
                     body = worst.headlineDe.ifBlank { worst.descriptionDe },
                     stationName = null,
-                    cooldownMs = 12L * 60L * 60L * 1000L
+                    cooldownMs = 12L * 60L * 60L * 1000L,
+                    dismissDwdAlertId = worst.id
                 )
             }
-        }    }
+        }
+    }
+
+    const val DWD_NOTIF_ID = 2008
+
+    fun cancelDwdNotification(ctx: Context) {
+        runCatching { NotificationManagerCompat.from(ctx).cancel(DWD_NOTIF_ID) }
+    }
+}
+
+class DwdAlertDismissReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION_DISMISS_DWD_ALERT = "de.paulrennecke.klimaaachen.ACTION_DISMISS_DWD_ALERT"
+        const val EXTRA_ALERT_ID = "alert_id"
+        const val EXTRA_NOTIF_ID = "notif_id"
+    }
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != ACTION_DISMISS_DWD_ALERT) return
+        val alertId = intent.getStringExtra(EXTRA_ALERT_ID)
+        if (!alertId.isNullOrBlank()) {
+            KlimaStore.dismissDwdAlert(context, alertId)
+        }
+        val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, KlimaAlertNotifier.DWD_NOTIF_ID)
+        runCatching { NotificationManagerCompat.from(context).cancel(notifId) }
+    }
 }
 
 class UpdateWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {

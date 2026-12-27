@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.2
+- **Widget & Live-Vorschau:** Mitlaufende (sticky) Live-Vorschau beim Scrollen, kompaktere Widget-Einstellungen ohne doppelte GPS/Manuell-Knöpfe, interaktive Vorschau (inkl. funktionierendem Aktualisieren-Knopf & Hinweis-Meldungen) sowie korrigierter Aktualisieren-Button im Homescreen-Widget (gesamter *Stand*-Button aktualisiert direkt, ohne die App zu öffnen).
+- **Amtliche Wetterwarnungen (DWD):** Warnungen werden jetzt im „Mein Aachen“-Bereich statt über der Karte gelistet, mit dreieckigem Warnsymbol im „Bei dir“-Knopf. Einzelne Warnungen lassen sich direkt in der App oder an der Benachrichtigung ignorieren/ausblenden, und In-App-Warnungen sind unter *Einstellungen → Warnungen* abschaltbar.
+- **Datenschutz & Build-Varianten:** Target SDK 36, transparenter In-App-Hinweis vor dem optionalen Hintergrund-Standort, verlinkte Datenschutzerklärung sowie getrennte Build-Varianten (`github` mit In-App-Updater & `play` für Google Play).
+
 ## v1.3.1
 - **Historischer Zeitstrahl (24h / 30 Tage):** Regenradar entfernt; stattdessen lässt sich die Karte inkl. Farbverlauf, Durchschnitt und „Bei dir“-Schnellansicht über einen Zeitstrahl bis zu 24 Stunden bzw. 30 Tage zurückspulen.
 - **Datenquellen & Initial-Standards:** Kompakter, aufklappbarer Quellen-Bereich unter *Karte & App* mit Erklärungen zu Datenumfang und Kalibrierung sowie Hinweis-Dialog beim Aktivieren unkalibrierter Quellen (RWTH, EDKA, Sensor.Community). Initial sind Klimanetz, NRW und DWD aktiv (auf der Karte Klimanetz vorausgewählt), die Farbskala auf **Relativ** mit aktiviertem **Verlauf**, und ein Knopf stellt jederzeit die Initial-Einstellungen wieder her. Beim Update auf v1.3.1 werden Karte & Stil, Stations-Quellen, Skala/Verlauf und aktive Datenquellen einmalig auf diese Standards zurückgesetzt.

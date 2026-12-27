@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
@@ -607,7 +608,8 @@ internal fun DwdAlertMapBanner(
 
 @Composable
 internal fun DwdAlertsDetailSheet(
-    alerts: List<DwdAlert>
+    alerts: List<DwdAlert>,
+    onDismissAlert: ((DwdAlert) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -689,8 +691,9 @@ internal fun DwdAlertsDetailSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Surface(shape = CircleShape, color = accent.copy(alpha = 0.18f)) {
                                 Text(
@@ -700,6 +703,32 @@ internal fun DwdAlertsDetailSheet(
                                     color = accent,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
+                            }
+                            if (onDismissAlert != null) {
+                                Surface(
+                                    onClick = { onDismissAlert(alert) },
+                                    shape = CircleShape,
+                                    color = cs.surfaceContainerHigh
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VisibilityOff,
+                                            contentDescription = "Warnung ignorieren",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Ignorieren",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                         Text(

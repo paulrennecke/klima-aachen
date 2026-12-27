@@ -428,7 +428,24 @@ class MainActivity : ComponentActivity() {
                 var rawEdkaStation by remember { mutableStateOf(KlimaStore.edkaStation(this@MainActivity)) }
                 var selectedEdkaStation by remember { mutableStateOf<EdkaStation?>(null) }
                 var dwdAlerts by remember { mutableStateOf<List<DwdAlert>>(emptyList()) }
+                var inAppDwdAlertsEnabled by remember { mutableStateOf(KlimaStore.isInAppDwdAlertsEnabled(this@MainActivity)) }
+                var dismissedDwdAlertIds by remember { mutableStateOf(KlimaStore.dismissedDwdAlertIds(this@MainActivity)) }
+                val visibleDwdAlerts = remember(dwdAlerts, inAppDwdAlertsEnabled, dismissedDwdAlertIds) {
+                    if (!inAppDwdAlertsEnabled) emptyList()
+                    else dwdAlerts.filterNot { it.id in dismissedDwdAlertIds }
+                }
                 var showDwdAlertsSheet by remember { mutableStateOf(false) }
+
+                fun dismissDwdAlert(alert: DwdAlert) {
+                    KlimaStore.dismissDwdAlert(this@MainActivity, alert.id)
+                    val nextDismissed = KlimaStore.dismissedDwdAlertIds(this@MainActivity)
+                    dismissedDwdAlertIds = nextDismissed
+                    KlimaAlertNotifier.cancelDwdNotification(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "Warnung ausgeblendet", Toast.LENGTH_SHORT).show()
+                    if (dwdAlerts.none { it.id !in nextDismissed }) {
+                        showDwdAlertsSheet = false
+                    }
+                }
                 var dwdHealth by remember { mutableStateOf<DwdHealthSummary?>(null) }
                 var timelineEnabled by remember { mutableStateOf(false) }
                 var timelineRange by remember { mutableStateOf(MapTimelineRange.HOURS_24) }
@@ -870,6 +887,8 @@ class MainActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             widgetPinsVersion++
                             pinnedStationNames = KlimaStore.pinnedStations(this@MainActivity)
+                            dismissedDwdAlertIds = KlimaStore.dismissedDwdAlertIds(this@MainActivity)
+                            inAppDwdAlertsEnabled = KlimaStore.isInAppDwdAlertsEnabled(this@MainActivity)
                             val currentIds = getPlacedWidgetIds(this@MainActivity)
                             val targetId = editingTargetWidgetId
                             if (targetId != null && targetId !in currentIds) {
@@ -1583,6 +1602,7 @@ class MainActivity : ComponentActivity() {
                                 trends = stationTrends,
                                 hasGps = !overviewManualPin,
                                 airQualityStations = if (mapAirQualityEnabled) mapDisplayAirQualityStations else emptyList(),
+                                dwdAlerts = visibleDwdAlerts,
                                 referenceLocation = activeRefPoint,
                                 lastRefreshMs = lastRefreshMs,
                                 isRefreshing = isRefreshingStations,
@@ -1747,7 +1767,7 @@ class MainActivity : ComponentActivity() {
                                         edkaStation = overviewEdka,
                                         communityStations = overviewCommunity,
                                         totalStationCount = allStationsTotalCount,
-                                        dwdAlerts = dwdAlerts,
+                                        dwdAlerts = visibleDwdAlerts,
                                         dwdHealth = dwdHealth,
                                         referenceLocation = if (overviewManualPin) manualLocation else (gpsLocation ?: manualLocation),
                                         hasGps = !overviewManualPin,
@@ -1817,9 +1837,9 @@ class MainActivity : ComponentActivity() {
                                             selectedCommunityStation = sc
                                         },
                                         onOpenDwdAlerts = {
-                                            showOverviewSheet = false
                                             showDwdAlertsSheet = true
                                         },
+                                        onDismissDwdAlert = { alert -> dismissDwdAlert(alert) },
                                         onSelectDistrictOnMap = { district ->
                                             showOverviewSheet = false
                                             if (!mapDistrictOverlay) {
@@ -2105,14 +2125,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-
-                                if (dwdAlerts.isNotEmpty() && !showMapPickerCard && !showMapScaleCard && !showOverviewSheet && !showStationList) {
-                                    DwdAlertMapBanner(
-                                        alerts = dwdAlerts,
-                                        onClick = { showDwdAlertsSheet = true },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
                             }
                         }
 
@@ -2420,6 +2432,21 @@ class MainActivity : ComponentActivity() {
                         locationRefreshKey = widgetPinsVersion,
                         isCheckingUpdate = isCheckingUpdate,
                         hasAvailableUpdate = BuildConfig.ENABLE_IN_APP_UPDATER && availableUpdate != null,
+                        isRefreshingData = isRefreshingStations,
+                        lastRefreshMs = lastRefreshMs,
+                        onRefreshData = { refreshStations(manual = true) },
+                        inAppDwdAlertsEnabled = inAppDwdAlertsEnabled,
+                        dismissedDwdAlertCount = dismissedDwdAlertIds.size,
+                        onToggleInAppDwdAlerts = { enabled ->
+                            inAppDwdAlertsEnabled = enabled
+                            KlimaStore.setInAppDwdAlertsEnabled(this@MainActivity, enabled)
+                            if (!enabled) showDwdAlertsSheet = false
+                        },
+                        onClearDismissedDwdAlerts = {
+                            KlimaStore.clearDismissedDwdAlerts(this@MainActivity)
+                            dismissedDwdAlertIds = emptySet()
+                            Toast.makeText(this@MainActivity, "Ignorierte Warnungen wiederhergestellt", Toast.LENGTH_SHORT).show()
+                        },
                         hasBackgroundLocationPermission = remember(permissionTrigger, showSettings) {
                             hasBackgroundLocationPermission()
                         },
@@ -2775,7 +2802,10 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { showDwdAlertsSheet = false },
                         sheetState = alertsSheetState
                     ) {
-                        DwdAlertsDetailSheet(alerts = dwdAlerts)
+                        DwdAlertsDetailSheet(
+                            alerts = visibleDwdAlerts,
+                            onDismissAlert = { alert -> dismissDwdAlert(alert) }
+                        )
                     }
                 }
 
@@ -5803,6 +5833,13 @@ fun SettingsScreen(
     locationRefreshKey: Int = 0,
     isCheckingUpdate: Boolean = false,
     hasAvailableUpdate: Boolean = false,
+    isRefreshingData: Boolean = false,
+    lastRefreshMs: Long = 0L,
+    onRefreshData: () -> Unit = {},
+    inAppDwdAlertsEnabled: Boolean = true,
+    dismissedDwdAlertCount: Int = 0,
+    onToggleInAppDwdAlerts: (Boolean) -> Unit = {},
+    onClearDismissedDwdAlerts: () -> Unit = {},
     hasBackgroundLocationPermission: Boolean = true,
     onRequestBackgroundLocation: () -> Unit = {},
     onBack: () -> Unit,
@@ -6069,8 +6106,8 @@ fun SettingsScreen(
     val targetPreviewWidthFraction = previewSizePresets[selectedPreviewSizeIdx].second
     val targetPreviewBodyHeightDp = previewSizePresets[selectedPreviewSizeIdx].third
     val isCompactPreview = targetPreviewWidthFraction < 0.7f
-    val previewTimeLabel = remember(locationRefreshKey) {
-        val ts = KlimaStore.updated(context)
+    val previewTimeLabel = remember(locationRefreshKey, lastRefreshMs) {
+        val ts = if (lastRefreshMs > 0L) lastRefreshMs else KlimaStore.updated(context)
         if (ts > 0L) SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(ts)) else "14:30"
     }
 
@@ -6185,1188 +6222,1216 @@ fun SettingsScreen(
                         .weight(1f)
                         .fillMaxWidth()
                 ) { page ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 28.dp)
-                    ) {
-                        when (page) {
-                        0 -> {
-                // --- TOP WIDGET TARGET SELECTOR & ADD WIDGET ---
-                val selectedWidgetNumber = selectedWidgetId?.let { wid ->
-                    val idx = placedWidgetIds.indexOf(wid)
-                    if (idx >= 0) idx + 1 else null
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (placedWidgetIds.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Konfiguration für",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    val ok = requestPinKlimaWidget(context)
-                                    if (!ok) {
-                                        Toast.makeText(
-                                            context,
-                                            "Bitte lange auf den Startbildschirm tippen und „Klima Aachen“ unter Widgets wählen.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    } else {
-                                        placedWidgetIds = getPlacedWidgetIds(context).toList()
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Neues Widget",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
+                    if (page == 0) {
+                        val widgetScrollState = rememberScrollState()
+                        var showStickyPreview by remember { mutableStateOf(true) }
+                        val isScrolled by remember { derivedStateOf { widgetScrollState.value > 12 } }
+                        val selectedWidgetNumber = selectedWidgetId?.let { wid ->
+                            val idx = placedWidgetIds.indexOf(wid)
+                            if (idx >= 0) idx + 1 else null
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = selectedWidgetId == null,
-                                onClick = { selectedWidgetId = null },
-                                label = { Text("Alle (Standard)") }
-                            )
-                            placedWidgetIds.forEachIndexed { idx, wid ->
-                                val hasCustom = KlimaStore.hasWidgetCustomConfig(context, wid)
-                                FilterChip(
-                                    selected = selectedWidgetId == wid,
-                                    onClick = { selectedWidgetId = wid },
-                                    label = {
-                                        Text(if (hasCustom) "Widget #${idx + 1} •" else "Widget #${idx + 1}")
-                                    }
-                                )
-                            }
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = {
-                                val ok = requestPinKlimaWidget(context)
-                                if (!ok) {
-                                    Toast.makeText(
-                                        context,
-                                        "Bitte lange auf den Startbildschirm tippen und „Klima Aachen“ unter Widgets wählen.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                } else {
-                                    placedWidgetIds = getPlacedWidgetIds(context).toList()
-                                }
+                        val isSingleWidgetScope = selectedWidgetId != null
+                        val stickyBodyHeightDp by animateDpAsState(
+                            targetValue = if (isScrolled) {
+                                minOf(targetPreviewBodyHeightDp, 148f).dp
+                            } else {
+                                targetPreviewBodyHeightDp.dp
                             },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Widgets,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Widget zum Startbildschirm hinzufügen")
-                        }
-                    }
-                }
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                            label = "stickyPreviewH"
+                        )
 
-                // --- FRAMED PER-WIDGET SCOPE CONTAINER (clearly delineates everything affecting the selected widget) ---
-                val isSingleWidgetScope = selectedWidgetId != null
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = cs.surfaceContainerLowest,
-                    border = BorderStroke(
-                        width = if (isSingleWidgetScope) 1.8.dp else 1.2.dp,
-                        color = if (isSingleWidgetScope) {
-                            cs.primary.copy(alpha = 0.65f)
-                        } else {
-                            cs.outlineVariant.copy(alpha = 0.75f)
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                ) {
-                // Scope Banner inside the top of the frame
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (isSingleWidgetScope) {
-                                cs.primaryContainer.copy(alpha = 0.62f)
-                            } else {
-                                cs.secondaryContainer.copy(alpha = 0.45f)
-                            }
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Widgets,
-                        contentDescription = null,
-                        tint = if (isSingleWidgetScope) cs.onPrimaryContainer else cs.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (selectedWidgetNumber != null) {
-                                "Widget #$selectedWidgetNumber"
-                            } else {
-                                "Standard-Konfiguration"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSingleWidgetScope) cs.onPrimaryContainer else cs.onSecondaryContainer
-                        )
-                        Text(
-                            text = if (selectedWidgetNumber != null) {
-                                "Alle Einstellungen in diesem Rahmen gelten nur für Widget #$selectedWidgetNumber."
-                            } else {
-                                "Alle Einstellungen in diesem Rahmen gelten für alle Widgets ohne eigene Anpassung."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = (if (isSingleWidgetScope) cs.onPrimaryContainer else cs.onSecondaryContainer)
-                                .copy(alpha = 0.82f)
-                        )
-                    }
-                    if (isSingleWidgetScope && hasCustomForSelected) {
-                        TextButton(
-                            onClick = {
-                                KlimaStore.clearWidgetInstanceConfig(context, selectedWidgetId!!)
-                                widgetConfig = KlimaStore.widgetConfig(context, selectedWidgetId)
-                                hasCustomForSelected = false
-                                onWidgetPinsChanged()
-                                scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Standard", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-
-                // --- LIVE WIDGET PREVIEW ---
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Live-Vorschau",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    // Compact expressive widget-size switcher (2x1 / 2x2 / 4x2 / 4x3 / 4x4)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        previewSizePresets.forEachIndexed { idx, (label, _, _) ->
-                            val isSelected = selectedPreviewSizeIdx == idx
-                            val cornerTopStart by animateDpAsState(
-                                targetValue = if (isSelected) 12.dp else if (idx == 0) 12.dp else 5.dp,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
-                                label = "previewSizeCs"
-                            )
-                            val cornerTopEnd by animateDpAsState(
-                                targetValue = if (isSelected) 12.dp else if (idx == previewSizePresets.lastIndex) 12.dp else 5.dp,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
-                                label = "previewSizeCe"
-                            )
-                            val bg by animateColorAsState(
-                                targetValue = if (isSelected) cs.secondaryContainer else cs.surfaceContainerHigh,
-                                label = "previewSizeBg"
-                            )
-                            val fg by animateColorAsState(
-                                targetValue = if (isSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                label = "previewSizeFg"
-                            )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // --- STICKY TOP DOCK: Widget target selector + Live-Vorschau (stays visible while scrolling) ---
                             Surface(
-                                onClick = { selectedPreviewSizeIdx = idx },
-                                shape = RoundedCornerShape(
-                                    topStart = cornerTopStart,
-                                    bottomStart = cornerTopStart,
-                                    topEnd = cornerTopEnd,
-                                    bottomEnd = cornerTopEnd
-                                ),
-                                color = bg
+                                color = cs.surface,
+                                tonalElevation = if (isScrolled) 3.dp else 0.dp,
+                                shadowElevation = if (isScrolled) 4.dp else 0.dp,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = fg,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Stylized wallpaper backdrop behind the rounded widget preview so opacity & proportions are immediately visible
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = if (isDark) {
-                                    listOf(Color(0xFF15272B), Color(0xFF1E3330), Color(0xFF1B2433))
-                                } else {
-                                    listOf(Color(0xFF7CB8B8), Color(0xFF9AC5A8), Color(0xFF7FA8CE))
-                                }
-                            )
-                        )
-                        .padding(12.dp)
-                ) {
-                    val previewOuterPad = if (isCompactPreview) 7.dp else 10.dp
-                    val previewFooterH = if (isCompactPreview) 24.dp else 28.dp
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(targetPreviewWidthFraction)
-                            .clip(RoundedCornerShape(if (isCompactPreview) 20.dp else 24.dp))
-                            .background(cs.surface.copy(alpha = widgetConfig.bgOpacityPercent / 100f))
-                            .border(
-                                width = 1.dp,
-                                color = cs.outlineVariant.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(if (isCompactPreview) 20.dp else 24.dp)
-                            )
-                            .padding(previewOuterPad)
-                            .animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f))
-                    ) {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(targetPreviewBodyHeightDp.dp)
-                        ) {
-                            val measuredWidthDp = maxWidth.value.coerceAtLeast(100f)
-                            val previewBitmap = remember(
-                                previewDisplayState,
-                                measuredWidthDp,
-                                targetPreviewBodyHeightDp,
-                                isDark,
-                                cs
-                            ) {
-                                renderWidgetLivePreviewBitmap(
-                                    context = context,
-                                    displayState = previewDisplayState,
-                                    widthDp = measuredWidthDp,
-                                    heightDp = targetPreviewBodyHeightDp,
-                                    surfaceColor = cs.surface.toArgb(),
-                                    surfaceVariantColor = cs.surfaceVariant.toArgb(),
-                                    outlineColor = cs.outline.toArgb(),
-                                    onSurfaceColor = cs.onSurface.toArgb(),
-                                    onSurfaceVariantColor = cs.onSurfaceVariant.toArgb(),
-                                    isDark = isDark
-                                )
-                            }
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "Live-Vorschau des Klima-Widgets",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(Modifier.height(if (isCompactPreview) 4.dp else 6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(previewFooterH),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = {
-                                    applyWidgetConfig(widgetConfig.copy(useFallback = !widgetConfig.useFallback))
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = cs.secondaryContainer
-                            ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
-                                        .height(previewFooterH)
-                                        .padding(horizontal = if (isCompactPreview) 7.dp else 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (widgetConfig.useFallback) Icons.Default.LocationOn else Icons.Default.GpsFixed,
-                                        contentDescription = null,
-                                        tint = cs.onSecondaryContainer,
-                                        modifier = Modifier.size(if (isCompactPreview) 11.dp else 13.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            widgetConfig.useFallback && isCompactPreview -> "Pin"
-                                            widgetConfig.useFallback -> "Manuell"
-                                            else -> "GPS"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = cs.onSecondaryContainer,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = cs.surfaceVariant
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(previewFooterH)
-                                        .padding(horizontal = if (isCompactPreview) 6.dp else 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(if (isCompactPreview) 12.dp else 14.dp)
-                                    )
-                                    Text(
-                                        text = if (isCompactPreview) previewTimeLabel else "Stand $previewTimeLabel",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(if (isCompactPreview) 4.dp else 6.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = cs.surfaceVariant,
-                                modifier = Modifier.size(previewFooterH)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Settings,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(if (isCompactPreview) 13.dp else 15.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Per-widget GPS/Manual toggle (for single widget) + manual location pin selector inside the scope frame
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (selectedWidgetId != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilterChip(
-                                selected = !widgetConfig.useFallback,
-                                onClick = {
-                                    applyWidgetConfig(widgetConfig.copy(useFallback = false))
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.GpsFixed,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("GPS") }
-                            )
-                            FilterChip(
-                                selected = widgetConfig.useFallback,
-                                onClick = {
-                                    applyWidgetConfig(widgetConfig.copy(useFallback = true))
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.LocationOn,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("Manuell") }
-                            )
-                        }
-                    }
-
-                    // Global or per-widget manual location pin selector (always visible so global pin is directly configurable here)
-                    val nearestToManual = remember(previewStations, effectiveManualLoc) {
-                        previewStations.minByOrNull {
-                            KlimaApi.distanceKm(effectiveManualLoc.first, effectiveManualLoc.second, it.lat, it.lon)
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.LocationOn,
-                                    contentDescription = null,
-                                    tint = if (selectedWidgetId != null && widgetConfig.hasCustomManualLocation) {
-                                        Color(WIDGET_PIN_COLOR)
-                                    } else {
-                                        Color(MANUAL_PIN_COLOR)
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = when {
-                                            selectedWidgetId == null -> "Globaler manueller Widget-Standort"
-                                            widgetConfig.hasCustomManualLocation -> "Eigener manueller Standort"
-                                            else -> "Manueller Standort: Globaler Standard-Pin"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    val locSummary = buildString {
-                                        if (nearestToManual != null) {
-                                            append("Nahe ${nearestToManual.name} · ")
-                                        }
-                                        append(
-                                            String.format(
-                                                Locale.GERMANY,
-                                                "%.4f, %.4f",
-                                                effectiveManualLoc.first,
-                                                effectiveManualLoc.second
-                                            )
-                                        )
-                                    }
-                                    Text(
-                                        text = locSummary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { onPickManualLocationOnMap(selectedWidgetId) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.LocationOn,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Auf Karte wählen")
-                                }
-                                if (selectedWidgetId != null && widgetConfig.hasCustomManualLocation) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val wid = selectedWidgetId!!
-                                            KlimaStore.clearWidgetManualLocation(context, wid)
-                                            widgetConfig = KlimaStore.widgetConfig(context, wid)
-                                            hasCustomForSelected = KlimaStore.hasWidgetCustomConfig(context, wid)
-                                            onWidgetPinsChanged()
-                                            scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                                        }
-                                    ) {
-                                        Text("Standard-Pin")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GpsFixed,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Hintergrund-Standort (GPS)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = "Für automatische GPS-Widget-Updates auch bei geschlossener App.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = onRequestBackgroundLocation,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Einrichten", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                // --- STATIONS & AVERAGE ---
-                Text(
-                    text = "Stationen & Mittelwert",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp)
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 3.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Anzahl nächster Stationen",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Legt fest, wie viele nächste Stationen im Widget verwendet werden.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val countSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
-                            (1..5).forEachIndexed { idx, count ->
-                                val selected = widgetConfig.stationCount == count
-                                val startR by animateDpAsState(if (selected || idx == 0) 16.dp else 6.dp, countSpring, label = "cntStartR")
-                                val endR by animateDpAsState(if (selected || idx == 4) 16.dp else 6.dp, countSpring, label = "cntEndR")
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.surfaceContainerHighest
-                                        )
-                                        .clickable { applyWidgetConfig(widgetConfig.copy(stationCount = count)) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$count",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = widgetConfig.stationCount > 1) {
-                    SettingsToggleItem(
-                        title = "Mittelwert berechnen",
-                        description = "Berechnet und zeigt den Mittelwert der nächsten Stationen im Zentrum der Widget-Grafik an.",
-                        checked = widgetConfig.showAverage,
-                        onCheckedChange = { enabled ->
-                            applyWidgetConfig(widgetConfig.copy(showAverage = enabled))
-                        }
-                    )
-                }
-
-                SettingsToggleItem(
-                    title = "Gepinnte Stationen anzeigen",
-                    description = "Zeigt deine angepinnten Favoriten zusätzlich zu den nächsten Stationen im Widget an.",
-                    checked = widgetConfig.showPinned,
-                    onCheckedChange = { enabled ->
-                        applyWidgetConfig(widgetConfig.copy(showPinned = enabled))
-                    }
-                )
-
-                AnimatedVisibility(visible = widgetConfig.showPinned) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 3.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PushPin,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Gepinnte Stationen (${pinnedStationNames.size})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = { showPinnedPickerDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Verwalten",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                            if (pinnedStationNames.isEmpty()) {
-                                Text(
-                                    text = "Noch keine Stationen angepinnt. Tippe auf „Verwalten“, um Stationen direkt hinzuzufügen.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    pinnedStationNames.sorted().forEach { name ->
-                                        Surface(
-                                            onClick = {
-                                                KlimaStore.setPinned(context, name, false)
-                                                pinnedStationNames = KlimaStore.pinnedStations(context)
-                                                onPinnedStationsChanged()
-                                                scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                                            },
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer
-                                        ) {
+                                    // Row 1: Compact widget selector pills + "+ Neu" button
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (placedWidgetIds.isNotEmpty()) {
                                             Row(
-                                                modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.PushPin,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(13.dp)
+                                                val allSelected = selectedWidgetId == null
+                                                Surface(
+                                                    onClick = { selectedWidgetId = null },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (allSelected) cs.primaryContainer else cs.surfaceContainerHigh
+                                                ) {
+                                                    Text(
+                                                        text = "Alle",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (allSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                                placedWidgetIds.forEachIndexed { idx, wid ->
+                                                    val hasCustom = KlimaStore.hasWidgetCustomConfig(context, wid)
+                                                    val sel = selectedWidgetId == wid
+                                                    Surface(
+                                                        onClick = { selectedWidgetId = wid },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (sel) cs.primaryContainer else cs.surfaceContainerHigh
+                                                    ) {
+                                                        Text(
+                                                            text = if (hasCustom) "Widget #${idx + 1} •" else "Widget #${idx + 1}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (isSingleWidgetScope && hasCustomForSelected) {
+                                                Surface(
+                                                    onClick = {
+                                                        KlimaStore.clearWidgetInstanceConfig(context, selectedWidgetId!!)
+                                                        widgetConfig = KlimaStore.widgetConfig(context, selectedWidgetId)
+                                                        hasCustomForSelected = false
+                                                        onWidgetPinsChanged()
+                                                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = cs.surfaceContainerHighest
+                                                ) {
+                                                    Text(
+                                                        text = "Standard",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = cs.primary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = {
+                                                    val ok = requestPinKlimaWidget(context)
+                                                    if (!ok) {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Bitte lange auf den Startbildschirm tippen und „Klima Aachen“ unter Widgets wählen.",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    } else {
+                                                        placedWidgetIds = getPlacedWidgetIds(context).toList()
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = cs.secondaryContainer
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Add,
+                                                        contentDescription = "Neues Widget",
+                                                        tint = cs.onSecondaryContainer,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Neu",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = cs.onSecondaryContainer
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "Standard-Widget",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = cs.primary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Surface(
+                                                onClick = {
+                                                    val ok = requestPinKlimaWidget(context)
+                                                    if (!ok) {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Bitte lange auf den Startbildschirm tippen und „Klima Aachen“ unter Widgets wählen.",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    } else {
+                                                        placedWidgetIds = getPlacedWidgetIds(context).toList()
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = cs.secondaryContainer
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Add,
+                                                        contentDescription = null,
+                                                        tint = cs.onSecondaryContainer,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Zum Startbildschirm",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = cs.onSecondaryContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Row 2: Live-Vorschau label + size switcher + collapse toggle
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { showStickyPreview = !showStickyPreview }
+                                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (selectedWidgetNumber != null) {
+                                                    "Vorschau · #$selectedWidgetNumber"
+                                                } else {
+                                                    "Live-Vorschau"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = cs.primary
+                                            )
+                                            Icon(
+                                                imageVector = if (showStickyPreview) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = if (showStickyPreview) "Vorschau einklappen" else "Vorschau ausklappen",
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            previewSizePresets.forEachIndexed { idx, (label, _, _) ->
+                                                val isSelected = selectedPreviewSizeIdx == idx
+                                                val cornerTopStart by animateDpAsState(
+                                                    targetValue = if (isSelected || idx == 0) 10.dp else 4.dp,
+                                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                                                    label = "previewSizeCs"
                                                 )
-                                                Text(
-                                                    text = name,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                val cornerTopEnd by animateDpAsState(
+                                                    targetValue = if (isSelected || idx == previewSizePresets.lastIndex) 10.dp else 4.dp,
+                                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                                                    label = "previewSizeCe"
                                                 )
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "$name abwählen",
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(14.dp)
+                                                val bg by animateColorAsState(
+                                                    targetValue = if (isSelected) cs.secondaryContainer else cs.surfaceContainerHigh,
+                                                    label = "previewSizeBg"
                                                 )
+                                                val fg by animateColorAsState(
+                                                    targetValue = if (isSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                                    label = "previewSizeFg"
+                                                )
+                                                Surface(
+                                                    onClick = {
+                                                        selectedPreviewSizeIdx = idx
+                                                        showStickyPreview = true
+                                                    },
+                                                    shape = RoundedCornerShape(
+                                                        topStart = cornerTopStart,
+                                                        bottomStart = cornerTopStart,
+                                                        topEnd = cornerTopEnd,
+                                                        bottomEnd = cornerTopEnd
+                                                    ),
+                                                    color = bg
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = fg,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Row 3: Sticky Live Widget Preview (GPS/Manuell toggleable right inside the widget!)
+                                    AnimatedVisibility(visible = showStickyPreview) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        colors = if (isDark) {
+                                                            listOf(Color(0xFF15272B), Color(0xFF1E3330), Color(0xFF1B2433))
+                                                        } else {
+                                                            listOf(Color(0xFF7CB8B8), Color(0xFF9AC5A8), Color(0xFF7FA8CE))
+                                                        }
+                                                    )
+                                                )
+                                                .padding(8.dp)
+                                        ) {
+                                            val previewOuterPad = if (isCompactPreview) 6.dp else 8.dp
+                                            val previewFooterH = if (isCompactPreview) 22.dp else 26.dp
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(targetPreviewWidthFraction)
+                                                    .clip(RoundedCornerShape(if (isCompactPreview) 18.dp else 20.dp))
+                                                    .background(cs.surface.copy(alpha = widgetConfig.bgOpacityPercent / 100f))
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = cs.outlineVariant.copy(alpha = 0.45f),
+                                                        shape = RoundedCornerShape(if (isCompactPreview) 18.dp else 20.dp)
+                                                    )
+                                                    .padding(previewOuterPad)
+                                                    .animateContentSize(animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f))
+                                            ) {
+                                                BoxWithConstraints(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(stickyBodyHeightDp)
+                                                        .pointerInput(previewDisplayState.showAverage, isCompactPreview) {
+                                                            detectTapGestures { offset ->
+                                                                val relX = if (size.width > 0) offset.x / size.width.toFloat() else 0.5f
+                                                                val tappedCenterHub = !isCompactPreview && previewDisplayState.showAverage && relX in 0.34f..0.66f
+                                                                val hint = if (tappedCenterHub) {
+                                                                    "Öffnet deinen Standort auf der Karte"
+                                                                } else {
+                                                                    "Öffnet die jeweilige Station in der App"
+                                                                }
+                                                                Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                ) {
+                                                    val measuredWidthDp = maxWidth.value.coerceAtLeast(100f)
+                                                    val measuredHeightDp = maxHeight.value.coerceAtLeast(52f)
+                                                    val previewBitmap = remember(
+                                                        previewDisplayState,
+                                                        measuredWidthDp,
+                                                        measuredHeightDp,
+                                                        isDark,
+                                                        cs
+                                                    ) {
+                                                        renderWidgetLivePreviewBitmap(
+                                                            context = context,
+                                                            displayState = previewDisplayState,
+                                                            widthDp = measuredWidthDp,
+                                                            heightDp = measuredHeightDp,
+                                                            surfaceColor = cs.surface.toArgb(),
+                                                            surfaceVariantColor = cs.surfaceVariant.toArgb(),
+                                                            outlineColor = cs.outline.toArgb(),
+                                                            onSurfaceColor = cs.onSurface.toArgb(),
+                                                            onSurfaceVariantColor = cs.onSurfaceVariant.toArgb(),
+                                                            isDark = isDark
+                                                        )
+                                                    }
+                                                    Image(
+                                                        bitmap = previewBitmap.asImageBitmap(),
+                                                        contentDescription = "Live-Vorschau des Klima-Widgets",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(if (isCompactPreview) 4.dp else 5.dp))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(previewFooterH),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Surface(
+                                                        onClick = {
+                                                            applyWidgetConfig(widgetConfig.copy(useFallback = !widgetConfig.useFallback))
+                                                        },
+                                                        shape = RoundedCornerShape(13.dp),
+                                                        color = cs.secondaryContainer
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .height(previewFooterH)
+                                                                .padding(horizontal = if (isCompactPreview) 7.dp else 9.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (widgetConfig.useFallback) Icons.Default.LocationOn else Icons.Default.GpsFixed,
+                                                                contentDescription = null,
+                                                                tint = cs.onSecondaryContainer,
+                                                                modifier = Modifier.size(if (isCompactPreview) 11.dp else 13.dp)
+                                                            )
+                                                            Text(
+                                                                text = when {
+                                                                    widgetConfig.useFallback && isCompactPreview -> "Pin"
+                                                                    widgetConfig.useFallback -> "Manuell"
+                                                                    else -> "GPS"
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = cs.onSecondaryContainer,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.weight(1f))
+                                                    Surface(
+                                                        onClick = {
+                                                            onRefreshData()
+                                                            Toast.makeText(context, "Aktualisiere Daten …", Toast.LENGTH_SHORT).show()
+                                                        },
+                                                        shape = RoundedCornerShape(13.dp),
+                                                        color = cs.surfaceVariant
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .height(previewFooterH)
+                                                                .padding(horizontal = if (isCompactPreview) 6.dp else 8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            if (isRefreshingData) {
+                                                                CircularProgressIndicator(
+                                                                    modifier = Modifier.size(if (isCompactPreview) 11.dp else 12.dp),
+                                                                    strokeWidth = 1.8.dp,
+                                                                    color = cs.primary
+                                                                )
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Refresh,
+                                                                    contentDescription = "Aktualisieren",
+                                                                    tint = cs.primary,
+                                                                    modifier = Modifier.size(if (isCompactPreview) 12.dp else 13.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = if (isCompactPreview) previewTimeLabel else "Stand $previewTimeLabel",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = cs.onSurfaceVariant,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.width(if (isCompactPreview) 4.dp else 5.dp))
+                                                    Surface(
+                                                        onClick = {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Öffnet die Widget-Einstellungen in der App",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = cs.surfaceVariant,
+                                                        modifier = Modifier.size(previewFooterH)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Settings,
+                                                                contentDescription = null,
+                                                                tint = cs.onSurfaceVariant,
+                                                                modifier = Modifier.size(if (isCompactPreview) 12.dp else 14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                }
+                            HorizontalDivider(
+                                color = cs.outlineVariant.copy(alpha = if (isScrolled) 0.55f else 0.25f)
+                            )
 
-                Spacer(Modifier.height(10.dp))
-
-                // --- WIDGET METRICS ---
-                Text(
-                    text = "Angezeigte Werte im Widget",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 6.dp)
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 3.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Wähle aus, welche Messwerte in den Widget-Boxen und im Mittelwert angezeigt werden (mindestens ein Wert).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            WidgetMetric.entries.forEach { metric ->
-                                val isSelected = metric in widgetConfig.metrics
-                                val metricIcon = when (metric) {
-                                    WidgetMetric.TEMPERATURE -> Icons.Default.Thermostat
-                                    WidgetMetric.HUMIDITY -> Icons.Default.WaterDrop
-                                    WidgetMetric.WIND -> Icons.Default.Air
-                                    WidgetMetric.GUST -> Icons.Default.Storm
-                                    WidgetMetric.PRESSURE -> Icons.Default.Speed
-                                    WidgetMetric.SOLAR -> Icons.Default.WbSunny
-                                    WidgetMetric.DISTANCE -> Icons.Default.NearMe
-                                }
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        val updated = if (isSelected) {
-                                            if (widgetConfig.metrics.size > 1) widgetConfig.metrics - metric else widgetConfig.metrics
-                                        } else {
-                                            widgetConfig.metrics + metric
+                            // --- SCROLLABLE COMPACT SETTINGS BELOW THE STICKY PREVIEW ---
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(widgetScrollState)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .padding(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Per-widget scoped container (visually framed when editing a single widget)
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = cs.surfaceContainerLowest,
+                                    border = BorderStroke(
+                                        width = if (isSingleWidgetScope) 1.5.dp else 1.dp,
+                                        color = if (isSingleWidgetScope) cs.primary.copy(alpha = 0.6f) else cs.outlineVariant.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        // 1) Compact Manual Pin Row (no redundant GPS/Manuell chips — toggle is inside the widget preview!)
+                                        val nearestToManual = remember(previewStations, effectiveManualLoc) {
+                                            previewStations.minByOrNull {
+                                                KlimaApi.distanceKm(effectiveManualLoc.first, effectiveManualLoc.second, it.lat, it.lon)
+                                            }
                                         }
-                                        if (updated != widgetConfig.metrics) {
-                                            applyWidgetConfig(widgetConfig.copy(metrics = updated))
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.LocationOn,
+                                                    contentDescription = null,
+                                                    tint = if (selectedWidgetId != null && widgetConfig.hasCustomManualLocation) {
+                                                        Color(WIDGET_PIN_COLOR)
+                                                    } else {
+                                                        Color(MANUAL_PIN_COLOR)
+                                                    },
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = when {
+                                                            selectedWidgetId == null -> "Manueller Pin (Standard)"
+                                                            widgetConfig.hasCustomManualLocation -> "Eigener Pin"
+                                                            else -> "Manueller Pin (Global)"
+                                                        },
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = nearestToManual?.let { "Nahe ${it.name}" }
+                                                            ?: String.format(
+                                                                Locale.GERMANY,
+                                                                "%.4f, %.4f",
+                                                                effectiveManualLoc.first,
+                                                                effectiveManualLoc.second
+                                                            ),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = cs.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (selectedWidgetId != null && widgetConfig.hasCustomManualLocation) {
+                                                    Surface(
+                                                        onClick = {
+                                                            val wid = selectedWidgetId!!
+                                                            KlimaStore.clearWidgetManualLocation(context, wid)
+                                                            widgetConfig = KlimaStore.widgetConfig(context, wid)
+                                                            hasCustomForSelected = KlimaStore.hasWidgetCustomConfig(context, wid)
+                                                            onWidgetPinsChanged()
+                                                            scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = cs.surfaceContainerHighest
+                                                    ) {
+                                                        Text(
+                                                            text = "Reset",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = cs.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { onPickManualLocationOnMap(selectedWidgetId) },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) {
+                                                    Text("Karte", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
                                         }
-                                    },
-                                    label = { Text(metric.label) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = metricIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(FilterChipDefaults.IconSize)
-                                        )
+
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocationPermission) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = cs.secondaryContainer.copy(alpha = 0.55f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.GpsFixed,
+                                                        contentDescription = null,
+                                                        tint = cs.onSecondaryContainer,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "Hintergrund-Standort (GPS)",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = cs.onSecondaryContainer
+                                                        )
+                                                        Text(
+                                                            text = "Für GPS-Updates bei geschlossener App.",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = cs.onSecondaryContainer.copy(alpha = 0.85f)
+                                                        )
+                                                    }
+                                                    FilledTonalButton(
+                                                        onClick = onRequestBackgroundLocation,
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        modifier = Modifier.height(30.dp)
+                                                    ) {
+                                                        Text("Einrichten", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // 2) Compact Stations & Average Card
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Nächste Stationen",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        val countSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
+                                                        (1..5).forEachIndexed { idx, count ->
+                                                            val selected = widgetConfig.stationCount == count
+                                                            val startR by animateDpAsState(if (selected || idx == 0) 12.dp else 4.dp, countSpring, label = "cntStartR")
+                                                            val endR by animateDpAsState(if (selected || idx == 4) 12.dp else 4.dp, countSpring, label = "cntEndR")
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(30.dp)
+                                                                    .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
+                                                                    .background(
+                                                                        if (selected) cs.primaryContainer
+                                                                        else cs.surfaceContainerHighest
+                                                                    )
+                                                                    .clickable { applyWidgetConfig(widgetConfig.copy(stationCount = count)) },
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = "$count",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if (widgetConfig.stationCount > 1) {
+                                                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.3f))
+                                                    CompactSettingsSwitchRow(
+                                                        title = "Mittelwert im Zentrum anzeigen",
+                                                        checked = widgetConfig.showAverage,
+                                                        onCheckedChange = { applyWidgetConfig(widgetConfig.copy(showAverage = it)) }
+                                                    )
+                                                }
+
+                                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.3f))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Gepinnte Stationen (${pinnedStationNames.size})",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    if (widgetConfig.showPinned) {
+                                                        Surface(
+                                                            onClick = { showPinnedPickerDialog = true },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            color = cs.secondaryContainer
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Edit,
+                                                                    contentDescription = null,
+                                                                    tint = cs.onSecondaryContainer,
+                                                                    modifier = Modifier.size(13.dp)
+                                                                )
+                                                                Text(
+                                                                    text = "Verwalten",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = cs.onSecondaryContainer
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Switch(
+                                                        checked = widgetConfig.showPinned,
+                                                        onCheckedChange = { applyWidgetConfig(widgetConfig.copy(showPinned = it)) }
+                                                    )
+                                                }
+
+                                                AnimatedVisibility(visible = widgetConfig.showPinned && pinnedStationNames.isNotEmpty()) {
+                                                    FlowRow(
+                                                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        pinnedStationNames.sorted().forEach { name ->
+                                                            Surface(
+                                                                onClick = {
+                                                                    KlimaStore.setPinned(context, name, false)
+                                                                    pinnedStationNames = KlimaStore.pinnedStations(context)
+                                                                    onPinnedStationsChanged()
+                                                                    scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                                },
+                                                                shape = CircleShape,
+                                                                color = cs.secondaryContainer
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.PushPin,
+                                                                        contentDescription = null,
+                                                                        tint = cs.onSecondaryContainer,
+                                                                        modifier = Modifier.size(12.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = name,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.Medium,
+                                                                        color = cs.onSecondaryContainer,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Close,
+                                                                        contentDescription = "$name abwählen",
+                                                                        tint = cs.onSecondaryContainer.copy(alpha = 0.78f),
+                                                                        modifier = Modifier.size(13.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // 3) Compact Metrics & Trend Card
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Angezeigte Werte",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = cs.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    WidgetMetric.entries.forEach { metric ->
+                                                        val isSelected = metric in widgetConfig.metrics
+                                                        val metricIcon = when (metric) {
+                                                            WidgetMetric.TEMPERATURE -> Icons.Default.Thermostat
+                                                            WidgetMetric.HUMIDITY -> Icons.Default.WaterDrop
+                                                            WidgetMetric.WIND -> Icons.Default.Air
+                                                            WidgetMetric.GUST -> Icons.Default.Storm
+                                                            WidgetMetric.PRESSURE -> Icons.Default.Speed
+                                                            WidgetMetric.SOLAR -> Icons.Default.WbSunny
+                                                            WidgetMetric.DISTANCE -> Icons.Default.NearMe
+                                                        }
+                                                        Surface(
+                                                            onClick = {
+                                                                val updated = if (isSelected) {
+                                                                    if (widgetConfig.metrics.size > 1) widgetConfig.metrics - metric else widgetConfig.metrics
+                                                                } else {
+                                                                    widgetConfig.metrics + metric
+                                                                }
+                                                                if (updated != widgetConfig.metrics) {
+                                                                    applyWidgetConfig(widgetConfig.copy(metrics = updated))
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            color = if (isSelected) cs.primaryContainer else cs.surfaceContainerHighest
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = metricIcon,
+                                                                    contentDescription = null,
+                                                                    tint = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                                Text(
+                                                                    text = metric.label,
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                                    color = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                        if (metric == WidgetMetric.TEMPERATURE) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    applyWidgetConfig(widgetConfig.copy(showTrend = !widgetConfig.showTrend))
+                                                                },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = if (widgetConfig.showTrend) cs.primaryContainer else cs.surfaceContainerHighest
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                                                        contentDescription = null,
+                                                                        tint = if (widgetConfig.showTrend) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "Trend (↗/→/↘)",
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        fontWeight = if (widgetConfig.showTrend) FontWeight.SemiBold else FontWeight.Normal,
+                                                                        color = if (widgetConfig.showTrend) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // 4) Compact Appearance & Overflow Card (Font scale + Opacity + Overflow mode)
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Optik & Platz",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = cs.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Schriftgröße", style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        text = if (widgetConfig.textScalePercent == 100) "100% (Standard)" else "${widgetConfig.textScalePercent}%",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = cs.primary
+                                                    )
+                                                }
+                                                Slider(
+                                                    value = widgetConfig.textScalePercent.toFloat(),
+                                                    onValueChange = { value ->
+                                                        val snapped = ((value / 5f).roundToInt() * 5).coerceIn(70, 140)
+                                                        if (snapped != widgetConfig.textScalePercent) {
+                                                            applyWidgetConfig(widgetConfig.copy(textScalePercent = snapped), syncNow = false)
+                                                        }
+                                                    },
+                                                    onValueChangeFinished = {
+                                                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                    },
+                                                    valueRange = 70f..140f,
+                                                    steps = 13,
+                                                    modifier = Modifier.height(32.dp)
+                                                )
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Deckkraft", style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        text = when (widgetConfig.bgOpacityPercent) {
+                                                            100 -> "100% (Deckend)"
+                                                            0 -> "0% (Transparent)"
+                                                            else -> "${widgetConfig.bgOpacityPercent}%"
+                                                        },
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = cs.primary
+                                                    )
+                                                }
+                                                Slider(
+                                                    value = widgetConfig.bgOpacityPercent.toFloat(),
+                                                    onValueChange = { value ->
+                                                        val snapped = ((value / 5f).roundToInt() * 5).coerceIn(0, 100)
+                                                        if (snapped != widgetConfig.bgOpacityPercent) {
+                                                            applyWidgetConfig(widgetConfig.copy(bgOpacityPercent = snapped), syncNow = false)
+                                                        }
+                                                    },
+                                                    onValueChangeFinished = {
+                                                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                    },
+                                                    valueRange = 0f..100f,
+                                                    steps = 19,
+                                                    modifier = Modifier.height(32.dp)
+                                                )
+
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(vertical = 2.dp),
+                                                    color = cs.outlineVariant.copy(alpha = 0.3f)
+                                                )
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Bei wenig Platz",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        WidgetOverflowMode.entries.forEachIndexed { idx, mode ->
+                                                            val sel = widgetConfig.overflowMode == mode
+                                                            val shortLabel = when (mode) {
+                                                                WidgetOverflowMode.SHRINK -> "Verkleinern"
+                                                                WidgetOverflowMode.SCROLL -> "Scrollen"
+                                                            }
+                                                            Surface(
+                                                                onClick = {
+                                                                    if (widgetConfig.overflowMode != mode) {
+                                                                        applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(
+                                                                    topStart = if (idx == 0) 10.dp else 4.dp,
+                                                                    bottomStart = if (idx == 0) 10.dp else 4.dp,
+                                                                    topEnd = if (idx == WidgetOverflowMode.entries.lastIndex) 10.dp else 4.dp,
+                                                                    bottomEnd = if (idx == WidgetOverflowMode.entries.lastIndex) 10.dp else 4.dp
+                                                                ),
+                                                                color = if (sel) cs.primaryContainer else cs.surfaceContainerHighest
+                                                            ) {
+                                                                Text(
+                                                                    text = shortLabel,
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                                    color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = widgetConfig.overflowMode.description,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cs.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     }
-                                )
-                                if (metric == WidgetMetric.TEMPERATURE) {
-                                    FilterChip(
-                                        selected = widgetConfig.showTrend,
-                                        onClick = {
-                                            applyWidgetConfig(widgetConfig.copy(showTrend = !widgetConfig.showTrend))
-                                        },
-                                        label = { Text("Temperatur-Trend (↗/→/↘)") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                }
+
+                                // --- COMPACT GLOBAL WIDGET SETTINGS (applies to all widgets) ---
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = cs.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Allgemein (alle Widgets)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = cs.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Intervall",
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                            val intervals = listOf(0 to "Aus", 15 to "15m", 30 to "30m", 60 to "60m")
+                                            val intSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                intervals.forEachIndexed { idx, (mins, label) ->
+                                                    val selected = updateIntervalMin == mins
+                                                    val startR by animateDpAsState(if (selected || idx == 0) 10.dp else 4.dp, intSpring, label = "intStartR")
+                                                    val endR by animateDpAsState(if (selected || idx == intervals.lastIndex) 10.dp else 4.dp, intSpring, label = "intEndR")
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(30.dp)
+                                                            .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
+                                                            .background(
+                                                                if (selected) cs.primaryContainer
+                                                                else cs.surfaceContainerHighest
+                                                            )
+                                                            .clickable {
+                                                                updateIntervalMin = mins
+                                                                KlimaStore.setUpdateIntervalMinutes(context, mins)
+                                                                UpdateWorker.schedule(context, replace = true)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (updateIntervalMin == 0) {
+                                            Text(
+                                                text = "Hintergrund-Updates sind aus (manuelle Aktualisierung im Widget bleibt möglich).",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant
                                             )
                                         }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
-                Spacer(Modifier.height(12.dp))
-
-                // --- FONT SCALE & OPACITY ---
-                Text(
-                    text = "Optik & Schriftgröße",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Schriftgröße im Widget",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            text = if (widgetConfig.textScalePercent == 100) "100% (Standard)" else "${widgetConfig.textScalePercent}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Slider(
-                        value = widgetConfig.textScalePercent.toFloat(),
-                        onValueChange = { value ->
-                            val snapped = ((value / 5f).roundToInt() * 5).coerceIn(70, 140)
-                            if (snapped != widgetConfig.textScalePercent) {
-                                applyWidgetConfig(widgetConfig.copy(textScalePercent = snapped), syncNow = false)
-                            }
-                        },
-                        onValueChangeFinished = {
-                            scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                        },
-                        valueRange = 70f..140f,
-                        steps = 13
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Hintergrund-Deckkraft",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            text = when (widgetConfig.bgOpacityPercent) {
-                                100 -> "100% (Deckend)"
-                                0 -> "0% (Transparent)"
-                                else -> "${widgetConfig.bgOpacityPercent}%"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Slider(
-                        value = widgetConfig.bgOpacityPercent.toFloat(),
-                        onValueChange = { value ->
-                            val snapped = ((value / 5f).roundToInt() * 5).coerceIn(0, 100)
-                            if (snapped != widgetConfig.bgOpacityPercent) {
-                                applyWidgetConfig(widgetConfig.copy(bgOpacityPercent = snapped), syncNow = false)
-                            }
-                        },
-                        onValueChangeFinished = {
-                            scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                        },
-                        valueRange = 0f..100f,
-                        steps = 19
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // --- OVERFLOW MODE ---
-                Text(
-                    text = "Darstellung bei wenig Platz",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp)
-                )
-
-                Text(
-                    text = "Messwerte werden im Widget nie mit „…“ abgeschnitten. Lege fest, wie das Widget bei wenig Platz reagiert:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-
-                WidgetOverflowMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (widgetConfig.overflowMode != mode) {
-                                    applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = widgetConfig.overflowMode == mode,
-                            onClick = {
-                                if (widgetConfig.overflowMode != mode) {
-                                    applyWidgetConfig(widgetConfig.copy(overflowMode = mode))
-                                }
-                            }
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                } // End of per-widget scoped container Column
-                } // End of per-widget scoped Surface
-
-                Spacer(Modifier.height(16.dp))
-
-                // --- GLOBAL WIDGET SETTINGS (applies to all widgets) ---
-                Text(
-                    text = "Allgemein (gilt für alle Widgets)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 6.dp)
-                )
-
-                SettingsToggleItem(
-                    title = "Veraltete Sensoren (> 2 Std.) ausblenden",
-                    description = "Schließt Sensoren ohne aktuelle Messung automatisch aus der nächsten Stationsauswahl und dem Mittelwert aus.",
-                    checked = excludeStale,
-                    onCheckedChange = { enabled ->
-                        excludeStale = enabled
-                        KlimaStore.setExcludeStaleSensors(context, enabled)
-                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                    }
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 3.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Aktualisierungsintervall im Hintergrund",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        val intervals = listOf(0 to "Aus", 15 to "15 Min.", 30 to "30 Min.", 60 to "60 Min.")
-                        val intSpring = remember { spring<Dp>(dampingRatio = 0.74f, stiffness = 520f) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            intervals.forEachIndexed { idx, (mins, label) ->
-                                val selected = updateIntervalMin == mins
-                                val startR by animateDpAsState(if (selected || idx == 0) 16.dp else 6.dp, intSpring, label = "intStartR")
-                                val endR by animateDpAsState(if (selected || idx == intervals.lastIndex) 16.dp else 6.dp, intSpring, label = "intEndR")
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(topStart = startR, bottomStart = startR, topEnd = endR, bottomEnd = endR))
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.3f))
+                                        CompactSettingsSwitchRow(
+                                            title = "Veraltete Sensoren (> 2 Std.) ausblenden",
+                                            checked = excludeStale,
+                                            onCheckedChange = { enabled ->
+                                                excludeStale = enabled
+                                                KlimaStore.setExcludeStaleSensors(context, enabled)
+                                                scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                            }
                                         )
-                                        .clickable {
-                                            updateIntervalMin = mins
-                                            KlimaStore.setUpdateIntervalMinutes(context, mins)
-                                            UpdateWorker.schedule(context, replace = true)
-                                        },
-                                    contentAlignment = Alignment.Center
+
+                                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.3f))
+                                        CompactSettingsSwitchRow(
+                                            title = "Auto-Pin bei fehlendem GPS",
+                                            checked = autoFallbackNoGps,
+                                            onCheckedChange = { enabled ->
+                                                autoFallbackNoGps = enabled
+                                                KlimaStore.setAutoFallbackNoGps(context, enabled)
+                                                scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                            }
+                                        )
+
+                                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.3f))
+                                        CompactSettingsSwitchRow(
+                                            title = "Auto-Pin ab Entfernung (> $maxDistanceKm km)",
+                                            checked = autoFallbackDistance,
+                                            onCheckedChange = { enabled ->
+                                                autoFallbackDistance = enabled
+                                                KlimaStore.setAutoFallbackOutsideAachen(context, enabled)
+                                                scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                            }
+                                        )
+
+                                        if (autoFallbackDistance) {
+                                            Slider(
+                                                value = maxDistanceKm.toFloat(),
+                                                onValueChange = { value ->
+                                                    val rounded = value.roundToInt().coerceIn(1, 50)
+                                                    if (rounded != maxDistanceKm) {
+                                                        maxDistanceKm = rounded
+                                                        KlimaStore.setMaxStationDistanceKm(context, rounded)
+                                                    }
+                                                },
+                                                onValueChangeFinished = {
+                                                    scope.launch { SensorWidget.syncAndUpdateAll(context) }
+                                                },
+                                                valueRange = 1f..50f,
+                                                steps = 48,
+                                                modifier = Modifier.height(32.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showResetDialog = true },
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false
+                                    Icon(
+                                        imageVector = Icons.Default.RestartAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Auf Standardwerte zurücksetzen")
                                 }
                             }
                         }
-                        if (updateIntervalMin == 0) {
-                            Text(
-                                text = "Automatische Widget-Updates im Hintergrund sind deaktiviert (spart Akku; manuelle Aktualisierung per Tipp bleibt möglich).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                SettingsToggleItem(
-                    title = "Automatischer Pin bei fehlendem GPS",
-                    description = "Wechselt im Widget automatisch zum manuellen Pin, wenn kein GPS-Signal verfügbar ist.",
-                    checked = autoFallbackNoGps,
-                    onCheckedChange = { enabled ->
-                        autoFallbackNoGps = enabled
-                        KlimaStore.setAutoFallbackNoGps(context, enabled)
-                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                    }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 28.dp)
+                        ) {
+                            when (page) {
+                        1 -> {
+                // --- IN-APP WEATHER ALERTS ---
+                Text(
+                    text = "In-App-Warnungen",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
                 )
 
                 SettingsToggleItem(
-                    title = "Automatischer Pin ab Entfernung",
-                    description = "Wechselt im Widget automatisch zum manuellen Pin, wenn die nächste Klimastation weiter als $maxDistanceKm km entfernt ist.",
-                    checked = autoFallbackDistance,
-                    onCheckedChange = { enabled ->
-                        autoFallbackDistance = enabled
-                        KlimaStore.setAutoFallbackOutsideAachen(context, enabled)
-                        scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                    }
+                    title = "Amtliche Wetterwarnungen in der App anzeigen",
+                    description = "Zeigt DWD-Wetterwarnungen im „Mein Aachen“-Bereich und als Warndreieck im „Bei dir“-Knopf an.",
+                    checked = inAppDwdAlertsEnabled,
+                    onCheckedChange = onToggleInAppDwdAlerts
                 )
 
-                if (autoFallbackDistance) {
+                if (dismissedDwdAlertCount > 0) {
                     Surface(
+                        onClick = onClearDismissedDwdAlerts,
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 3.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Maximale Entfernung zur nächsten Station",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$maxDistanceKm km",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = maxDistanceKm.toFloat(),
-                                onValueChange = { value ->
-                                    val rounded = value.roundToInt().coerceIn(1, 50)
-                                    if (rounded != maxDistanceKm) {
-                                        maxDistanceKm = rounded
-                                        KlimaStore.setMaxStationDistanceKm(context, rounded)
-                                    }
+                            Icon(
+                                imageVector = Icons.Default.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (dismissedDwdAlertCount == 1) {
+                                    "1 ignorierte Warnung wieder anzeigen"
+                                } else {
+                                    "$dismissedDwdAlertCount ignorierte Warnungen wieder anzeigen"
                                 },
-                                onValueChangeFinished = {
-                                    scope.launch { SensorWidget.syncAndUpdateAll(context) }
-                                },
-                                valueRange = 1f..50f,
-                                steps = 48
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
-
-                OutlinedButton(
-                    onClick = { showResetDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Auf Standardwerte zurücksetzen")
-                }
-                        }
-                        1 -> {
                 // --- THRESHOLD ALERTS ---
                 Text(
                     text = "Klima-Warnungen (Benachrichtigungen)",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
+                    modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 4.dp)
                 )
 
                 SettingsToggleItem(
@@ -8836,6 +8901,7 @@ fun SettingsScreen(
                 }
                         }
                         }
+                        }
                     }
                 }
             }
@@ -9111,6 +9177,8 @@ fun SettingsScreen(
                         onMapVisualSettingsChanged()
                         onSourcesChanged()
                         alertsEnabled = KlimaStore.isAlertsEnabled(context)
+                        onToggleInAppDwdAlerts(KlimaStore.isInAppDwdAlertsEnabled(context))
+                        if (dismissedDwdAlertCount > 0) onClearDismissedDwdAlerts()
                         alertHeatEnabled = KlimaStore.isAlertHeatEnabled(context)
                         alertHeatC = KlimaStore.alertHeatThresholdC(context)
                         alertFrostEnabled = KlimaStore.isAlertFrostEnabled(context)
@@ -9920,6 +9988,32 @@ private fun ExternalLinkCard(
                 modifier = Modifier.size(18.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun CompactSettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 

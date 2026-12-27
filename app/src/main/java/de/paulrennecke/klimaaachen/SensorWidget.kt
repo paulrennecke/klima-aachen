@@ -554,6 +554,7 @@ class SensorWidget : GlanceAppWidget() {
                         .height(footerPillHeightDp.dp)
                         .background(GlanceTheme.colors.surfaceVariant)
                         .cornerRadius(footerCornerDp.dp)
+                        .clickable(actionRunCallback<RefreshCallback>())
                         .padding(
                             start = if (isCompactHeight) 4.dp else 6.dp,
                             end = if (showTimeLabel) (if (isCompactWidth) 7.dp else 9.dp) else (if (isCompactHeight) 4.dp else 6.dp)
@@ -563,8 +564,7 @@ class SensorWidget : GlanceAppWidget() {
                     Box(
                         modifier = GlanceModifier
                             .size(if (isCompactHeight) 18.dp else 22.dp)
-                            .cornerRadius(if (isCompactHeight) 9.dp else 11.dp)
-                            .clickable(actionRunCallback<RefreshCallback>()),
+                            .cornerRadius(if (isCompactHeight) 9.dp else 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -577,21 +577,15 @@ class SensorWidget : GlanceAppWidget() {
 
                     if (showTimeLabel) {
                         Spacer(GlanceModifier.width(2.dp))
-                        Box(
-                            modifier = GlanceModifier
-                                .clickable(openApp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            val formattedTime = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(updated))
-                            Text(
-                                if (widgetSize.width.value < 220f) formattedTime else "Stand $formattedTime",
-                                style = TextStyle(
-                                    color = GlanceTheme.colors.onSurfaceVariant,
-                                    fontSize = timeFontSp,
-                                    textAlign = TextAlign.Start
-                                )
+                        val formattedTime = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(updated))
+                        Text(
+                            if (widgetSize.width.value < 220f) formattedTime else "Stand $formattedTime",
+                            style = TextStyle(
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                                fontSize = timeFontSp,
+                                textAlign = TextAlign.Start
                             )
-                        }
+                        )
                     }
                 }
 

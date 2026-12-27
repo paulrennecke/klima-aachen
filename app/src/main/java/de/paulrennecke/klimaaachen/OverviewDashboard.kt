@@ -24,12 +24,15 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storm
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Whatshot
@@ -156,6 +159,7 @@ internal fun MapBottomLiveCockpit(
     trends: Map<String, Int>,
     hasGps: Boolean,
     airQualityStations: List<LanuvAirQualityStation>,
+    dwdAlerts: List<DwdAlert> = emptyList(),
     referenceLocation: GeoPoint,
     lastRefreshMs: Long,
     isRefreshing: Boolean,
@@ -322,6 +326,16 @@ internal fun MapBottomLiveCockpit(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val topAlert = dwdAlerts.firstOrNull()
+                if (topAlert != null) {
+                    val alertColor = DwdAlertsApi.severityColor(topAlert.severity)
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Amtliche Wetterwarnung aktiv",
+                        tint = alertColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Surface(
@@ -413,6 +427,7 @@ internal fun OverviewDashboardSheet(
     onSelectEdkaStation: (EdkaStation) -> Unit = {},
     onSelectCommunityStation: (CommunitySensorStation) -> Unit = {},
     onOpenDwdAlerts: () -> Unit = {},
+    onDismissDwdAlert: (DwdAlert) -> Unit = {},
     onSelectDistrictOnMap: (AachenDistrict) -> Unit,
     onOpenFullStationList: () -> Unit
 ) {
@@ -769,6 +784,15 @@ internal fun OverviewDashboardSheet(
                     }
                 }
             }
+        }
+
+        // 0) OFFICIAL DWD WEATHER ALERTS (listed inside "Mein Aachen" instead of over the map)
+        if (dwdAlerts.isNotEmpty()) {
+            DwdAlertsOverviewCard(
+                alerts = dwdAlerts,
+                onOpenDetails = onOpenDwdAlerts,
+                onDismissAlert = onDismissDwdAlert
+            )
         }
 
         // 1) HERO CARD: "Direkt bei dir" (Local Microclimate – 1 nearest station or Ø average of 2..5, plus live fallback for PM10/PM2.5/NO2/Rain)
@@ -1787,6 +1811,119 @@ internal fun OverviewDashboardSheet(
         // 6) POLLENFLUG & UV-INDEX (DWD Open Data)
         if (dwdHealth != null && (dwdHealth.pollen != null || dwdHealth.uv != null)) {
             DwdPollenUvOverviewCard(health = dwdHealth)
+        }
+    }
+}
+
+@Composable
+private fun DwdAlertsOverviewCard(
+    alerts: List<DwdAlert>,
+    onOpenDetails: () -> Unit,
+    onDismissAlert: (DwdAlert) -> Unit
+) {
+    val top = alerts.firstOrNull() ?: return
+    val topAccent = DwdAlertsApi.severityColor(top.severity)
+    val cs = MaterialTheme.colorScheme
+
+    Surface(
+        onClick = onOpenDetails,
+        shape = RoundedCornerShape(20.dp),
+        color = topAccent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, topAccent.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = "Amtliche Wetterwarnung",
+                    tint = topAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = if (alerts.size == 1) "Amtliche Wetterwarnung (DWD)" else "Amtliche Wetterwarnungen (DWD)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Details anzeigen",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            alerts.forEach { alert ->
+                val accent = DwdAlertsApi.severityColor(alert.severity)
+                val range = DwdAlertsApi.formatIsoRange(alert.onsetIso, alert.expiresIso)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = cs.surfaceContainerLow.copy(alpha = 0.9f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(accent)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = alert.headlineDe,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    DwdAlertsApi.severityLabelDe(alert.severity),
+                                    range.takeIf { it.isNotBlank() }
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDismissAlert(alert) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VisibilityOff,
+                                contentDescription = "Warnung ignorieren",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
