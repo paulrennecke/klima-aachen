@@ -5,6 +5,15 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      upload_to_play:
+        description: "AAB in Google Play hochladen"
+        type: boolean
+        default: true
+      play_track:
+        description: "Google-Play-Track (leer = Standard/alpha)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -52,16 +61,19 @@ jobs:
           ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease --no-daemon
 
       - name: Verify release artifacts exist
-        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
         run: |
           ls -lh app/build/outputs/apk/github/release/klima-aachen.apk
           ls -lh app/build/outputs/bundle/playRelease/klima-aachen-play.aab
 
       - name: Prepare release notes & Play Store metadata
         id: play_meta
-        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
         env:
-          TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_UPLOAD_PLAY: ${{ inputs.upload_to_play }}
+          INPUT_PLAY_TRACK: ${{ inputs.play_track }}
           PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_RELEASE_TRACK: ${{ vars.PLAY_RELEASE_TRACK }}
           PLAY_PRERELEASE_TRACK: ${{ vars.PLAY_PRERELEASE_TRACK }}
@@ -71,7 +83,15 @@ jobs:
           import os, re, subprocess
           from pathlib import Path
 
-          tag = os.environ["TAG"].strip()
+          event_name = os.environ.get("EVENT_NAME", "")
+          ref_name = os.environ.get("REF_NAME", "").strip()
+          if ref_name.startswith("v"):
+              tag = ref_name
+          else:
+              gradle_txt = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_txt)
+              tag = f"v{m.group(1)}" if m else "v1.0.0"
+
           is_prerelease = "-" in tag
           notes = ""
           changelog = Path("CHANGELOG.md")
@@ -125,7 +145,6 @@ jobs:
               for l in cleaned_lines
           )
           if len(play_full) > 500:
-              # Fall back to bullet headlines only (text before first colon)
               short_lines = [f"Neu in {tag}:"]
               for l in cleaned_lines:
                   body = l[2:].strip() if l.startswith("- ") else l
@@ -142,14 +161,17 @@ jobs:
           whatsnew_dir.mkdir(exist_ok=True)
           (whatsnew_dir / "whatsnew-de-DE").write_text(play_text + "\n", encoding="utf-8")
 
-          print("=== GitHub Release Notes ===")
-          print(notes)
+          print(f"=== Resolved Tag: {tag} ===")
           print("=== Play Store What's New (de-DE, len=" + str(len(play_text)) + ") ===")
           print(play_text)
 
           has_play_sa = bool(os.environ.get("PLAY_SA", "").strip())
+          allow_play = True if event_name != "workflow_dispatch" else (os.environ.get("INPUT_UPLOAD_PLAY", "true").lower() != "false")
+          manual_track = os.environ.get("INPUT_PLAY_TRACK", "").strip()
           default_track = "alpha"
-          if is_prerelease:
+          if manual_track:
+              track = manual_track
+          elif is_prerelease:
               track = os.environ.get("PLAY_PRERELEASE_TRACK", "").strip() or default_track
           else:
               track = os.environ.get("PLAY_RELEASE_TRACK", "").strip() or default_track
@@ -157,7 +179,8 @@ jobs:
 
           gh_out = Path(os.environ["GITHUB_OUTPUT"])
           with gh_out.open("a", encoding="utf-8") as f:
-              f.write(f"has_play_sa={'true' if has_play_sa else 'false'}\n")
+              f.write(f"should_upload_play={'true' if (has_play_sa and allow_play) else 'false'}\n")
+              f.write(f"release_tag={tag}\n")
               f.write(f"track={track}\n")
               f.write(f"status={status}\n")
           PY
@@ -176,7 +199,7 @@ jobs:
 
       - name: Upload AAB to Google Play
         id: play_upload
-        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true' && steps.play_meta.outputs.has_play_sa == 'true'
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true' && steps.play_meta.outputs.should_upload_play == 'true'
         continue-on-error: true
         uses: r0adkll/upload-google-play@v1
         with:
@@ -186,11 +209,11 @@ jobs:
           mappingFile: app/build/outputs/mapping/playRelease/mapping.txt
           track: ${{ steps.play_meta.outputs.track }}
           status: ${{ steps.play_meta.outputs.status }}
-          releaseName: ${{ github.ref_name }}
+          releaseName: ${{ steps.play_meta.outputs.release_tag }}
           whatsNewDirectory: play_whatsnew
 
       - name: Fallback upload to Google Play as draft (for draft apps)
-        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true' && steps.play_meta.outputs.has_play_sa == 'true' && steps.play_upload.outcome == 'failure' && steps.play_meta.outputs.status != 'draft'
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true' && steps.play_meta.outputs.should_upload_play == 'true' && steps.play_upload.outcome == 'failure' && steps.play_meta.outputs.status != 'draft'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -199,5 +222,5 @@ jobs:
           mappingFile: app/build/outputs/mapping/playRelease/mapping.txt
           track: ${{ steps.play_meta.outputs.track }}
           status: draft
-          releaseName: ${{ github.ref_name }}
+          releaseName: ${{ steps.play_meta.outputs.release_tag }}
           whatsNewDirectory: play_whatsnew
