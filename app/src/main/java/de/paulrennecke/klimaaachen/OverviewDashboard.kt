@@ -402,6 +402,7 @@ internal fun OverviewDashboardSheet(
     dwdOrsbachStation: DwdOrsbachStation? = null,
     edkaStation: EdkaStation? = null,
     communityStations: List<CommunitySensorStation> = emptyList(),
+    mannheimStations: List<MannheimClimateStation> = emptyList(),
     totalStationCount: Int = stations.size,
     dwdAlerts: List<DwdAlert> = emptyList(),
     dwdHealth: DwdHealthSummary? = null,
@@ -426,6 +427,8 @@ internal fun OverviewDashboardSheet(
     onSelectDwdOrsbachStation: (DwdOrsbachStation) -> Unit = {},
     onSelectEdkaStation: (EdkaStation) -> Unit = {},
     onSelectCommunityStation: (CommunitySensorStation) -> Unit = {},
+    onSelectMannheimStation: (MannheimClimateStation) -> Unit = {},
+    onOpenCityComparison: () -> Unit = {},
     onOpenDwdAlerts: () -> Unit = {},
     onDismissDwdAlert: (DwdAlert) -> Unit = {},
     onSelectDistrictOnMap: (AachenDistrict) -> Unit,
@@ -1279,6 +1282,17 @@ internal fun OverviewDashboardSheet(
                     }
                 }
             }
+        }
+
+        // 1b) STÄDTEVERGLEICH AACHEN ↔ MANNHEIM (nur sichtbar wenn Mannheim-Quelle aktiv & geladen)
+        if (mannheimStations.isNotEmpty() && freshStations.isNotEmpty()) {
+            OverviewCityComparisonCard(
+                aachenStations = freshStations,
+                mannheimStations = mannheimStations,
+                localSnapshot = localSnapshot,
+                onOpenComparison = onOpenCityComparison,
+                onSelectMannheimStation = onSelectMannheimStation
+            )
         }
 
         // 2) CITY-WIDE METRIC SPREAD ACROSS AACHEN (adapts dynamically to active metric & uses matching icons)

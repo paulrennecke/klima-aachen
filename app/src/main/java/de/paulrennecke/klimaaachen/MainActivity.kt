@@ -106,6 +106,7 @@ import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NearMe
@@ -378,6 +379,7 @@ class MainActivity : ComponentActivity() {
                 var mapDwdEnabled by remember { mutableStateOf(KlimaStore.isMapDwdEnabled(this@MainActivity)) }
                 var mapEdkaEnabled by remember { mutableStateOf(KlimaStore.isMapEdkaEnabled(this@MainActivity)) }
                 var mapCommunityEnabled by remember { mutableStateOf(KlimaStore.isMapCommunityEnabled(this@MainActivity)) }
+                var mapMannheimEnabled by remember { mutableStateOf(KlimaStore.isMapMannheimEnabled(this@MainActivity)) }
                 val enabledStationSources = buildSet {
                     if (mapKlimanetzEnabled) add(StationSourceFilter.KLIMANETZ)
                     if (mapRwthPhysikEnabled) add(StationSourceFilter.RWTH)
@@ -385,6 +387,7 @@ class MainActivity : ComponentActivity() {
                     if (mapEdkaEnabled) add(StationSourceFilter.EDKA)
                     if (mapAirQualityEnabled || mapPassiveNo2Enabled) add(StationSourceFilter.NRW)
                     if (mapCommunityEnabled) add(StationSourceFilter.COMMUNITY)
+                    if (mapMannheimEnabled) add(StationSourceFilter.MANNHEIM)
                     removeAll { StationIgnores.isSourceRemoved(it.name) }
                 }
                 // Shared by the map layer menu and the station list so both stay in sync
@@ -402,6 +405,7 @@ class MainActivity : ComponentActivity() {
                             KlimaStore.setMapPassiveNo2Enabled(ctx, enabled)
                         }
                         StationSourceFilter.COMMUNITY -> { mapCommunityEnabled = enabled; KlimaStore.setMapCommunityEnabled(ctx, enabled) }
+                        StationSourceFilter.MANNHEIM -> { mapMannheimEnabled = enabled; KlimaStore.setMapMannheimEnabled(ctx, enabled) }
                         StationSourceFilter.ALL -> Unit
                     }
                 }
@@ -456,6 +460,11 @@ class MainActivity : ComponentActivity() {
                 var timelinePlaying by remember { mutableStateOf(false) }
                 var rawCommunityStations by remember { mutableStateOf<List<CommunitySensorStation>>(emptyList()) }
                 var selectedCommunityStation by remember { mutableStateOf<CommunitySensorStation?>(null) }
+                var rawMannheimStations by remember { mutableStateOf<List<MannheimClimateStation>>(emptyList()) }
+                var mannheimExtraSensors by remember { mutableStateOf<List<MannheimUnloadedSensor>>(emptyList()) }
+                var selectedMannheimStation by remember { mutableStateOf<MannheimClimateStation?>(null) }
+                var showCityComparisonSheet by remember { mutableStateOf(false) }
+                var isMapNearMannheim by remember { mutableStateOf(false) }
                 var ignoreVersion by remember { mutableIntStateOf(0) }
                 var overviewUseManualPin by remember { mutableStateOf(KlimaStore.overviewUseManualPin(this@MainActivity)) }
                 val overviewManualPin = overviewUseManualPin || gpsLocation == null
@@ -485,6 +494,10 @@ class MainActivity : ComponentActivity() {
                 val communityStations = remember(rawCommunityStations, ignoreVersion) {
                     if (StationIgnores.isSourceRemoved("COMMUNITY")) emptyList()
                     else rawCommunityStations.filterNot { StationIgnores.isStationIgnored(it.displayName) }
+                }
+                val mannheimStations = remember(rawMannheimStations, ignoreVersion) {
+                    if (StationIgnores.isSourceRemoved("MANNHEIM")) emptyList()
+                    else rawMannheimStations.filterNot { StationIgnores.isStationIgnored(it.displayName) }
                 }
                 var pinnedStationNames by remember { mutableStateOf(KlimaStore.pinnedStations(this@MainActivity)) }
                 var isPinEditCameraSettling by remember { mutableStateOf(false) }
@@ -675,6 +688,14 @@ class MainActivity : ComponentActivity() {
                                     if (sc.isNotEmpty()) rawCommunityStations = sc
                                 }
                             }
+                            if (!StationIgnores.isSourceRemoved("MANNHEIM") && (mapMannheimEnabled || mannheimStations.isNotEmpty())) {
+                                launch {
+                                    val ma = MannheimClimateApi.getStations(forceRefresh = manual)
+                                    if (ma.isNotEmpty()) rawMannheimStations = ma
+                                    val extras = MannheimClimateApi.getExtraSensors()
+                                    if (extras.isNotEmpty()) mannheimExtraSensors = extras
+                                }
+                            }
                         } catch (e: Exception) {
                             e.printStackTrace()
                             if (manual) {
@@ -782,6 +803,25 @@ class MainActivity : ComponentActivity() {
                     if (!StationIgnores.isSourceRemoved("COMMUNITY") && (mapCommunityEnabled || showStationList) && rawCommunityStations.isEmpty()) {
                         val sc = SensorCommunityApi.getAachenStations()
                         if (sc.isNotEmpty()) rawCommunityStations = sc
+                    }
+                }
+
+                // Lazy-load Smart City Mannheim when enabled and not removed
+                LaunchedEffect(mapMannheimEnabled, showStationList, ignoreVersion) {
+                    if (!StationIgnores.isSourceRemoved("MANNHEIM") && (mapMannheimEnabled || showStationList)) {
+                        if (rawMannheimStations.isEmpty()) {
+                            val ma = MannheimClimateApi.getStations()
+                            if (ma.isNotEmpty()) rawMannheimStations = ma
+                            val extras = MannheimClimateApi.getExtraSensors()
+                            if (extras.isNotEmpty()) mannheimExtraSensors = extras
+                        }
+                        if (mapMannheimEnabled) {
+                            launch {
+                                MannheimClimateApi.trickleRemainingDistricts { updated ->
+                                    rawMannheimStations = updated
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1241,6 +1281,16 @@ class MainActivity : ComponentActivity() {
                 val mapDisplayRwthKlimageoStations = if (activeTimelineTargetMs == null) rwthKlimageoStations else emptyList()
                 val mapDisplayEdkaStation = if (activeTimelineTargetMs == null) edkaStation else null
                 val mapDisplayCommunityStations = if (activeTimelineTargetMs == null) communityStations else emptyList()
+                val mapDisplayMannheimStations = if (activeTimelineTargetMs == null) mannheimStations else emptyList()
+                val mapDisplayMannheimUnloaded = remember(
+                    mannheimExtraSensors, rawMannheimStations, activeTimelineTargetMs, ignoreVersion
+                ) {
+                    if (activeTimelineTargetMs != null || StationIgnores.isSourceRemoved("MANNHEIM")) emptyList()
+                    else {
+                        val loadedIds = rawMannheimStations.mapTo(mutableSetOf()) { it.id }
+                        mannheimExtraSensors.filter { it.id !in loadedIds }
+                    }
+                }
 
                 val availableMapMetrics = remember(
                     stations,
@@ -1250,6 +1300,7 @@ class MainActivity : ComponentActivity() {
                     dwdOrsbachStation,
                     edkaStation,
                     communityStations,
+                    mannheimStations,
                     mapKlimanetzEnabled,
                     mapAirQualityEnabled,
                     mapPassiveNo2Enabled,
@@ -1257,6 +1308,7 @@ class MainActivity : ComponentActivity() {
                     mapDwdEnabled,
                     mapEdkaEnabled,
                     mapCommunityEnabled,
+                    mapMannheimEnabled,
                     ignoreVersion
                 ) {
                     val klimanetzBaseMetrics = setOf(
@@ -1279,6 +1331,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (mapEdkaEnabled) edkaStation?.let { add(it.toClimateSensor()) }
                         if (mapCommunityEnabled) addAll(communityStations.map { it.toClimateSensor() })
+                        if (mapMannheimEnabled) addAll(mannheimStations.map { it.toClimateSensor() })
                     }
                     val hasPassiveNo2 = mapPassiveNo2Enabled &&
                         airQualityStations.any { it.isPassiveSampler && it.latestReadings[LanuvMetricType.NO2]?.rawValue != null }
@@ -1321,12 +1374,14 @@ class MainActivity : ComponentActivity() {
                     mapDisplayDwdOrsbachStation,
                     mapDisplayEdkaStation,
                     mapDisplayCommunityStations,
+                    mapDisplayMannheimStations,
                     mapKlimanetzEnabled,
                     mapAirQualityEnabled,
                     mapRwthPhysikEnabled,
                     mapDwdEnabled,
                     mapEdkaEnabled,
                     mapCommunityEnabled,
+                    mapMannheimEnabled,
                     mapMetric
                 ) {
                     val combined = buildList {
@@ -1342,7 +1397,13 @@ class MainActivity : ComponentActivity() {
                         if (mapEdkaEnabled) mapDisplayEdkaStation?.let { add(it.toClimateSensor()) }
                         if (mapCommunityEnabled) addAll(mapDisplayCommunityStations.map { it.toClimateSensor() })
                     }
-                    computeMapMetricStats(combined, mapMetric) ?: computeMapMetricStats(mapDisplayStations, mapMetric)
+                    // Keep Aachen city average & relative scale unskewed by Mannheim (~240 km away),
+                    // only falling back to Mannheim stats when no Aachen sources are active.
+                    computeMapMetricStats(combined, mapMetric)
+                        ?: if (mapMannheimEnabled && mapDisplayMannheimStations.isNotEmpty()) {
+                            computeMapMetricStats(mapDisplayMannheimStations.map { it.toClimateSensor() }, mapMetric)
+                        } else null
+                        ?: computeMapMetricStats(mapDisplayStations, mapMetric)
                 }
 
                 Scaffold(
@@ -1368,6 +1429,8 @@ class MainActivity : ComponentActivity() {
                             dwdOrsbachStation = mapDisplayDwdOrsbachStation,
                             edkaStation = mapDisplayEdkaStation,
                             communityStations = mapDisplayCommunityStations,
+                            mannheimStations = mapDisplayMannheimStations,
+                            mannheimUnloadedSensors = mapDisplayMannheimUnloaded,
                             pinnedStationNames = pinnedStationNames,
                             showAirQualityOverlay = mapAirQualityEnabled,
                             showPassiveNo2Overlay = mapPassiveNo2Enabled,
@@ -1375,6 +1438,7 @@ class MainActivity : ComponentActivity() {
                             showDwdOverlay = mapDwdEnabled,
                             showEdkaOverlay = mapEdkaEnabled,
                             showCommunityOverlay = mapCommunityEnabled,
+                            showMannheimOverlay = mapMannheimEnabled,
                             darkMapEnabled = darkMapEnabled,
                             mapBaseLayer = mapBaseLayer,
                             markerTextMode = mapMarkerTextMode,
@@ -1393,6 +1457,19 @@ class MainActivity : ComponentActivity() {
                             onCenterChanged = { center ->
                                 if (isEditingLocation && !isPinEditCameraSettling) {
                                     editingLocation = center
+                                }
+                                if (mapMannheimEnabled && !StationIgnores.isSourceRemoved("MANNHEIM")) {
+                                    val dMa = KlimaApi.distanceKm(
+                                        center.latitude, center.longitude,
+                                        MannheimClimateApi.CENTER.first, MannheimClimateApi.CENTER.second
+                                    )
+                                    val dAc = KlimaApi.distanceKm(
+                                        center.latitude, center.longitude,
+                                        AACHEN_CENTER_LAT_LON.first, AACHEN_CENTER_LAT_LON.second
+                                    )
+                                    isMapNearMannheim = dMa < dAc
+                                } else if (isMapNearMannheim) {
+                                    isMapNearMannheim = false
                                 }
                             },
                             onStationClick = { s ->
@@ -1416,6 +1493,25 @@ class MainActivity : ComponentActivity() {
                             },
                             onCommunityStationClick = { sc ->
                                 selectedCommunityStation = sc
+                            },
+                            onMannheimStationClick = { ma ->
+                                selectedMannheimStation = ma
+                            },
+                            onMannheimUnloadedSensorClick = { extra ->
+                                scope.launch {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Lade ${extra.districtName} (${extra.sensorCode})…",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    val (loaded, errorMsg) = MannheimClimateApi.fetchSingleStation(extra)
+                                    if (loaded != null) {
+                                        rawMannheimStations = rawMannheimStations.filterNot { it.id == loaded.id } + loaded
+                                        selectedMannheimStation = loaded
+                                    } else if (!errorMsg.isNullOrBlank()) {
+                                        Toast.makeText(this@MainActivity, errorMsg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
                             },
                             onManualPinClick = {
                                 startEditingPin(targetWidgetId = null, returnToSettings = false)
@@ -1486,6 +1582,46 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                        }
+
+                        // Floating AC ↔ MA quick-jump & city-comparison pill (only when Mannheim is active)
+                        if (!isEditingLocation && !showOverviewSheet && !showStationList &&
+                            !StationIgnores.isSourceRemoved("MANNHEIM") && mapMannheimEnabled
+                        ) {
+                            MapCityJumpPill(
+                                isNearMannheim = isMapNearMannheim,
+                                containerColor = mapButtonContainer,
+                                contentColor = mapButtonContent,
+                                onJumpCity = {
+                                    showMapPickerCard = false
+                                    showMapScaleCard = false
+                                    mapController?.stopAnimation(false)
+                                    if (isMapNearMannheim) {
+                                        isMapNearMannheim = false
+                                        mapController?.animateTo(
+                                            GeoPoint(AACHEN_CENTER_LAT_LON.first, AACHEN_CENTER_LAT_LON.second),
+                                            12.3,
+                                            380L
+                                        )
+                                    } else {
+                                        isMapNearMannheim = true
+                                        mapController?.animateTo(
+                                            GeoPoint(MannheimClimateApi.CENTER.first, MannheimClimateApi.CENTER.second),
+                                            12.0,
+                                            380L
+                                        )
+                                    }
+                                },
+                                onOpenComparison = {
+                                    showMapPickerCard = false
+                                    showMapScaleCard = false
+                                    showCityComparisonSheet = true
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .navigationBarsPadding()
+                                    .padding(end = 16.dp, bottom = if (timelineEnabled) 154.dp else 82.dp)
+                            )
                         }
 
                         // Bottom-right GPS FAB placed inside the Box behind scrim & panels (also usable while editing pin)
@@ -1634,6 +1770,7 @@ class MainActivity : ComponentActivity() {
                             if (!StationIgnores.isSourceRemoved("RWTH") && mapRwthPhysikEnabled && (mapDisplayRwthPhysikStation != null || mapDisplayRwthKlimageoStations.isNotEmpty())) append(" · RWTH")
                             if (!StationIgnores.isSourceRemoved("EDKA") && mapEdkaEnabled && mapDisplayEdkaStation != null) append(" · EDKA")
                             if (!StationIgnores.isSourceRemoved("COMMUNITY") && mapCommunityEnabled && mapDisplayCommunityStations.isNotEmpty()) append(" · Sensor.Community")
+                            if (!StationIgnores.isSourceRemoved("MANNHEIM") && mapMannheimEnabled && mapDisplayMannheimStations.isNotEmpty()) append(" · Smart City Mannheim")
                         }
                         if (!showOverviewSheet && !showStationList) {
                             Box(
@@ -1766,6 +1903,7 @@ class MainActivity : ComponentActivity() {
                                         dwdOrsbachStation = overviewDwd,
                                         edkaStation = overviewEdka,
                                         communityStations = overviewCommunity,
+                                        mannheimStations = if (StationSourceFilter.MANNHEIM in enabledStationSources) mannheimStations else emptyList(),
                                         totalStationCount = allStationsTotalCount,
                                         dwdAlerts = visibleDwdAlerts,
                                         dwdHealth = dwdHealth,
@@ -1835,6 +1973,21 @@ class MainActivity : ComponentActivity() {
                                             mapController?.stopAnimation(false)
                                             mapController?.animateTo(GeoPoint(sc.lat, sc.lon), 15.0, 260L)
                                             selectedCommunityStation = sc
+                                        },
+                                        onSelectMannheimStation = { ma ->
+                                            showOverviewSheet = false
+                                            if (!mapMannheimEnabled) {
+                                                mapMannheimEnabled = true
+                                                KlimaStore.setMapMannheimEnabled(this@MainActivity, true)
+                                            }
+                                            isMapNearMannheim = true
+                                            mapController?.stopAnimation(false)
+                                            mapController?.animateTo(GeoPoint(ma.lat, ma.lon), 12.5, 260L)
+                                            selectedMannheimStation = ma
+                                        },
+                                        onOpenCityComparison = {
+                                            showOverviewSheet = false
+                                            showCityComparisonSheet = true
                                         },
                                         onOpenDwdAlerts = {
                                             showDwdAlertsSheet = true
@@ -1921,6 +2074,7 @@ class MainActivity : ComponentActivity() {
                                         dwdOrsbachStation = dwdOrsbachStation,
                                         edkaStation = edkaStation,
                                         communityStations = communityStations,
+                                        mannheimStations = mannheimStations,
                                         pinnedStationNames = pinnedStationNames,
                                         referenceLocation = gpsLocation ?: manualLocation,
                                         trends = stationTrends,
@@ -1982,6 +2136,16 @@ class MainActivity : ComponentActivity() {
                                             mapController?.stopAnimation(false)
                                             mapController?.animateTo(GeoPoint(sc.lat, sc.lon), 15.0, 260L)
                                             selectedCommunityStation = sc
+                                        },
+                                        onSelectMannheimStation = { ma ->
+                                            showStationList = false
+                                            if (!mapMannheimEnabled) {
+                                                mapMannheimEnabled = true
+                                                KlimaStore.setMapMannheimEnabled(this@MainActivity, true)
+                                            }
+                                            mapController?.stopAnimation(false)
+                                            mapController?.animateTo(GeoPoint(ma.lat, ma.lon), 12.5, 260L)
+                                            selectedMannheimStation = ma
                                         }
                                     )
                                 }
@@ -2016,6 +2180,7 @@ class MainActivity : ComponentActivity() {
                                     showDwdOverlay = mapDwdEnabled,
                                     showEdkaOverlay = mapEdkaEnabled,
                                     showCommunityOverlay = mapCommunityEnabled,
+                                    showMannheimOverlay = mapMannheimEnabled,
                                     showTimeline = timelineEnabled,
                                     showMapSwitch = showMapPickerCard,
                                     showLegend = showMapScaleCard,
@@ -2104,6 +2269,10 @@ class MainActivity : ComponentActivity() {
                                     onToggleCommunityOverlay = { enabled ->
                                         mapCommunityEnabled = enabled
                                         KlimaStore.setMapCommunityEnabled(this@MainActivity, enabled)
+                                    },
+                                    onToggleMannheimOverlay = { enabled ->
+                                        mapMannheimEnabled = enabled
+                                        KlimaStore.setMapMannheimEnabled(this@MainActivity, enabled)
                                     },
                                     onToggleTimeline = { enabled ->
                                         val panelsOpen = showOverviewSheet || showStationList
@@ -2495,6 +2664,7 @@ class MainActivity : ComponentActivity() {
                             mapRwthPhysikEnabled = KlimaStore.isMapRwthPhysikEnabled(this@MainActivity)
                             mapEdkaEnabled = KlimaStore.isMapEdkaEnabled(this@MainActivity)
                             mapCommunityEnabled = KlimaStore.isMapCommunityEnabled(this@MainActivity)
+                            mapMannheimEnabled = KlimaStore.isMapMannheimEnabled(this@MainActivity)
                             mapTreeOverlay = KlimaStore.isMapTreeOverlayEnabled(this@MainActivity)
                             mapDistrictOverlay = KlimaStore.isMapDistrictOverlayEnabled(this@MainActivity)
                             mapLocationMarkersEnabled = KlimaStore.isMapLocationMarkersEnabled(this@MainActivity)
@@ -2508,6 +2678,7 @@ class MainActivity : ComponentActivity() {
                             mapRwthPhysikEnabled = KlimaStore.isMapRwthPhysikEnabled(this@MainActivity)
                             mapEdkaEnabled = KlimaStore.isMapEdkaEnabled(this@MainActivity)
                             mapCommunityEnabled = KlimaStore.isMapCommunityEnabled(this@MainActivity)
+                            mapMannheimEnabled = KlimaStore.isMapMannheimEnabled(this@MainActivity)
                             timelineDataset24h = null
                             timelineDataset30d = null
                             ignoreVersion++
@@ -2737,10 +2908,92 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (showCityComparisonSheet) {
+                    val compareSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                    val compareRef = if (overviewManualPin) manualLocation else (gpsLocation ?: manualLocation)
+                    val compareLocalSnapshot = remember(stations, compareRef, overviewStationCount, stationTrends) {
+                        computeLocalOverviewSnapshot(
+                            stations = stations,
+                            referenceLocation = compareRef,
+                            stationCount = overviewStationCount,
+                            trends = stationTrends
+                        )
+                    }
+                    ModalBottomSheet(
+                        onDismissRequest = { showCityComparisonSheet = false },
+                        sheetState = compareSheetState
+                    ) {
+                        CityComparisonSheet(
+                            aachenStations = stations,
+                            mannheimStations = mannheimStations,
+                            localSnapshot = compareLocalSnapshot,
+                            initialMetric = mapMetric,
+                            onJumpToAachen = {
+                                showCityComparisonSheet = false
+                                isMapNearMannheim = false
+                                mapController?.stopAnimation(false)
+                                mapController?.animateTo(
+                                    GeoPoint(AACHEN_CENTER_LAT_LON.first, AACHEN_CENTER_LAT_LON.second),
+                                    12.3,
+                                    320L
+                                )
+                            },
+                            onJumpToMannheim = {
+                                showCityComparisonSheet = false
+                                isMapNearMannheim = true
+                                mapController?.stopAnimation(false)
+                                mapController?.animateTo(
+                                    GeoPoint(MannheimClimateApi.CENTER.first, MannheimClimateApi.CENTER.second),
+                                    12.0,
+                                    320L
+                                )
+                            },
+                            onSelectAachenStation = { st ->
+                                showCityComparisonSheet = false
+                                isMapNearMannheim = false
+                                mapController?.stopAnimation(false)
+                                mapController?.animateTo(GeoPoint(st.lat, st.lon), 15.0, 280L)
+                                selectedStation = st
+                                showBottomSheet = true
+                            },
+                            onSelectMannheimStation = { ma ->
+                                showCityComparisonSheet = false
+                                isMapNearMannheim = true
+                                mapController?.stopAnimation(false)
+                                mapController?.animateTo(GeoPoint(ma.lat, ma.lon), 12.5, 280L)
+                                selectedMannheimStation = ma
+                            }
+                        )
+                    }
+                }
+
+                if (selectedMannheimStation != null) {
+                    val maSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                    ModalBottomSheet(
+                        onDismissRequest = { selectedMannheimStation = null },
+                        sheetState = maSheetState
+                    ) {
+                        StationSheetWithIgnoreFooter(
+                            stationName = selectedMannheimStation!!.displayName,
+                            selectedMetric = mapMetric,
+                            onIgnore = { name ->
+                                ignoreFocusName = name
+                                showIgnoreSheet = true
+                            }
+                        ) {
+                            MannheimStationDetailSheet(
+                                station = selectedMannheimStation!!,
+                                referenceLocation = gpsLocation ?: manualLocation,
+                                aachenStations = stations
+                            )
+                        }
+                    }
+                }
+
                 if (showIgnoreSheet) {
                     val ignoreCandidates = remember(
                         rawStations, rawAirQualityStations, rawRwthPhysikStation, rawRwthKlimageoStations,
-                        rawDwdOrsbachStation, rawEdkaStation, rawCommunityStations, ignoreVersion
+                        rawDwdOrsbachStation, rawEdkaStation, rawCommunityStations, rawMannheimStations, ignoreVersion
                     ) {
                         val allRaw = buildList {
                             rawStations.forEach {
@@ -2764,12 +3017,16 @@ class MainActivity : ComponentActivity() {
                             rawCommunityStations.forEach {
                                 add(IgnoreCandidate(it.displayName, "Community", sourceDeactivated = StationIgnores.isSourceRemoved("COMMUNITY")))
                             }
+                            rawMannheimStations.forEach {
+                                add(IgnoreCandidate(it.displayName, "Mannheim", sourceDeactivated = StationIgnores.isSourceRemoved("MANNHEIM")))
+                            }
                         }
                         val knownNames = allRaw.mapTo(mutableSetOf()) { it.name }
                         val syntheticIgnored = StationIgnores.allIgnoredStationNamesIncludingMetrics()
                             .filter { it !in knownNames }
                             .map { ignoredName ->
                                 val (srcLabel, srcKey) = when {
+                                    ignoredName.startsWith("Mannheim ") -> "Mannheim" to "MANNHEIM"
                                     ignoredName.startsWith("Sensor #") -> "Community" to "COMMUNITY"
                                     ignoredName.startsWith("RWTH") -> "RWTH" to "RWTH"
                                     ignoredName.startsWith("DWD") -> "DWD" to "DWD"
@@ -2829,6 +3086,7 @@ class MainActivity : ComponentActivity() {
                             airQualityStations = airQualityStations,
                             rwthPhysikStation = rwthPhysikStation,
                             dwdOrsbachStation = dwdOrsbachStation,
+                            mannheimStations = if (!StationIgnores.isSourceRemoved("MANNHEIM") && mapMannheimEnabled) mannheimStations else emptyList(),
                             stationTrends = stationTrends,
                             referenceLocation = gpsLocation ?: manualLocation,
                             onPinnedChanged = { stationName, pinned ->
@@ -2842,6 +3100,13 @@ class MainActivity : ComponentActivity() {
                                 scope.launch {
                                     SensorWidget.syncAndUpdateAll(this@MainActivity)
                                 }
+                            },
+                            onSelectMannheimStation = { ma ->
+                                showBottomSheet = false
+                                isMapNearMannheim = true
+                                mapController?.stopAnimation(false)
+                                mapController?.animateTo(GeoPoint(ma.lat, ma.lon), 12.5, 280L)
+                                selectedMannheimStation = ma
                             }
                         )
                         }
@@ -3831,6 +4096,7 @@ private fun CompactMapHeader(
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
     showCommunityOverlay: Boolean,
+    showMannheimOverlay: Boolean,
     showTimeline: Boolean,
     showMapSwitch: Boolean,
     showLegend: Boolean,
@@ -3855,6 +4121,7 @@ private fun CompactMapHeader(
     onToggleDwdOverlay: (Boolean) -> Unit,
     onToggleEdkaOverlay: (Boolean) -> Unit,
     onToggleCommunityOverlay: (Boolean) -> Unit,
+    onToggleMannheimOverlay: (Boolean) -> Unit,
     onToggleTimeline: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -4189,6 +4456,7 @@ private fun CompactMapHeader(
                             showDwdOverlay = showDwdOverlay,
                             showEdkaOverlay = showEdkaOverlay,
                             showCommunityOverlay = showCommunityOverlay,
+                            showMannheimOverlay = showMannheimOverlay,
                             onSelectLayer = onSelectBaseLayer,
                             onSelectThemeMode = onSelectMapThemeMode,
                             onToggleKlimanetzOverlay = onToggleKlimanetzOverlay,
@@ -4199,7 +4467,8 @@ private fun CompactMapHeader(
                             onToggleRwthPhysikOverlay = onToggleRwthPhysikOverlay,
                             onToggleDwdOverlay = onToggleDwdOverlay,
                             onToggleEdkaOverlay = onToggleEdkaOverlay,
-                            onToggleCommunityOverlay = onToggleCommunityOverlay
+                            onToggleCommunityOverlay = onToggleCommunityOverlay,
+                            onToggleMannheimOverlay = onToggleMannheimOverlay
                         )
                     }
                 }
@@ -4255,6 +4524,7 @@ private fun HeaderMapSwitcherContent(
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
     showCommunityOverlay: Boolean,
+    showMannheimOverlay: Boolean,
     onSelectLayer: (MapBaseLayer) -> Unit,
     onSelectThemeMode: (MapThemeMode) -> Unit,
     onToggleKlimanetzOverlay: (Boolean) -> Unit,
@@ -4265,7 +4535,8 @@ private fun HeaderMapSwitcherContent(
     onToggleRwthPhysikOverlay: (Boolean) -> Unit,
     onToggleDwdOverlay: (Boolean) -> Unit,
     onToggleEdkaOverlay: (Boolean) -> Unit,
-    onToggleCommunityOverlay: (Boolean) -> Unit
+    onToggleCommunityOverlay: (Boolean) -> Unit,
+    onToggleMannheimOverlay: (Boolean) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val systemDark = isSystemInDarkTheme()
@@ -4587,6 +4858,15 @@ private fun HeaderMapSwitcherContent(
                             icon = Icons.Default.Groups,
                             active = showCommunityOverlay,
                             onClick = { onToggleCommunityOverlay(!showCommunityOverlay) },
+                            modifier = mod
+                        )
+                    }
+                    if (!StationIgnores.isSourceRemoved("MANNHEIM")) add { mod ->
+                        LayerTogglePill(
+                            label = "Mannheim",
+                            icon = Icons.Default.LocationCity,
+                            active = showMannheimOverlay,
+                            onClick = { onToggleMannheimOverlay(!showMannheimOverlay) },
                             modifier = mod
                         )
                     }
@@ -4971,6 +5251,8 @@ private fun OsmMapView(
     dwdOrsbachStation: DwdOrsbachStation?,
     edkaStation: EdkaStation?,
     communityStations: List<CommunitySensorStation>,
+    mannheimStations: List<MannheimClimateStation>,
+    mannheimUnloadedSensors: List<MannheimUnloadedSensor>,
     pinnedStationNames: Set<String>,
     showAirQualityOverlay: Boolean,
     showPassiveNo2Overlay: Boolean,
@@ -4978,6 +5260,7 @@ private fun OsmMapView(
     showDwdOverlay: Boolean,
     showEdkaOverlay: Boolean,
     showCommunityOverlay: Boolean,
+    showMannheimOverlay: Boolean,
     darkMapEnabled: Boolean,
     mapBaseLayer: MapBaseLayer,
     markerTextMode: MapMarkerTextMode,
@@ -4998,6 +5281,8 @@ private fun OsmMapView(
     onDwdOrsbachClick: (DwdOrsbachStation) -> Unit,
     onEdkaClick: (EdkaStation) -> Unit,
     onCommunityStationClick: (CommunitySensorStation) -> Unit,
+    onMannheimStationClick: (MannheimClimateStation) -> Unit,
+    onMannheimUnloadedSensorClick: (MannheimUnloadedSensor) -> Unit,
     onManualPinClick: () -> Unit,
     onWidgetPinClick: (Int) -> Unit
 ) {
@@ -5012,6 +5297,8 @@ private fun OsmMapView(
     val latestOnDwdOrsbachClick by rememberUpdatedState(onDwdOrsbachClick)
     val latestOnEdkaClick by rememberUpdatedState(onEdkaClick)
     val latestOnCommunityStationClick by rememberUpdatedState(onCommunityStationClick)
+    val latestOnMannheimStationClick by rememberUpdatedState(onMannheimStationClick)
+    val latestOnMannheimUnloadedSensorClick by rememberUpdatedState(onMannheimUnloadedSensorClick)
     val latestOnManualPinClick by rememberUpdatedState(onManualPinClick)
     val latestOnWidgetPinClick by rememberUpdatedState(onWidgetPinClick)
 
@@ -5296,6 +5583,8 @@ private fun OsmMapView(
         dwdOrsbachStation,
         edkaStation,
         communityStations,
+        mannheimStations,
+        mannheimUnloadedSensors,
         pinnedStationNames,
         showAirQualityOverlay,
         showPassiveNo2Overlay,
@@ -5303,6 +5592,7 @@ private fun OsmMapView(
         showDwdOverlay,
         showEdkaOverlay,
         showCommunityOverlay,
+        showMannheimOverlay,
         missingMetricDisplayMode,
         mapMetric,
         useRelativeScale,
@@ -5508,6 +5798,68 @@ private fun OsmMapView(
                         setAnchor(Marker.ANCHOR_CENTER, anchorY)
                         setOnMarkerClickListener { _, _ ->
                             latestOnCommunityStationClick(sc)
+                            true
+                        }
+                    }
+                )
+            }
+        }
+        if (showMannheimOverlay && mannheimUnloadedSensors.isNotEmpty()) {
+            // Single shared lightweight dot drawable for ~400 unloaded Mannheim sensors (zero per-marker allocation)
+            val dotPx = (12f * density).toInt().coerceAtLeast(10)
+            val dotBmp = Bitmap.createBitmap(dotPx, dotPx, Bitmap.Config.ARGB_8888)
+            val dotCanvas = Canvas(dotBmp)
+            val cx = dotPx / 2f
+            val r = (dotPx / 2f) - 1.5f * density
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = MannheimClimateApi.BADGE_COLOR
+                alpha = 185
+                style = Paint.Style.FILL
+            }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isDarkMap) android.graphics.Color.argb(215, 28, 32, 36) else android.graphics.Color.argb(230, 255, 255, 255)
+                strokeWidth = 1.4f * density
+                style = Paint.Style.STROKE
+            }
+            dotCanvas.drawCircle(cx, cx, r, fillPaint)
+            dotCanvas.drawCircle(cx, cx, r, strokePaint)
+            val sharedDotDrawable = BitmapDrawable(context.resources, dotBmp)
+
+            mannheimUnloadedSensors.forEach { extra ->
+                airQualityLayer.add(
+                    Marker(mapView).apply {
+                        position = GeoPoint(extra.lat, extra.lon)
+                        title = "${extra.displayName} (Tippen zum Laden)"
+                        infoWindow = null
+                        icon = sharedDotDrawable
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        setOnMarkerClickListener { _, _ ->
+                            latestOnMannheimUnloadedSensorClick(extra)
+                            true
+                        }
+                    }
+                )
+            }
+        }
+        if (showMannheimOverlay && mannheimStations.isNotEmpty()) {
+            mannheimStations.forEach { ma ->
+                val sensor = ma.toClimateSensor()
+                if (hideMissing && mapMetric.extractValue(sensor) == null) return@forEach
+                val (drawable, anchorY) = buildCircularStationMarkerDrawable(
+                    sensor = sensor,
+                    nowMs = nowMs,
+                    subtleBottomTag = "MA",
+                    subtleBottomTagBgColor = MannheimClimateApi.BADGE_COLOR
+                )
+                airQualityLayer.add(
+                    Marker(mapView).apply {
+                        position = GeoPoint(ma.lat, ma.lon)
+                        title = "${ma.displayName} (Smart City Mannheim)"
+                        infoWindow = null
+                        icon = drawable
+                        setAnchor(Marker.ANCHOR_CENTER, anchorY)
+                        setOnMarkerClickListener { _, _ ->
+                            latestOnMannheimStationClick(ma)
                             true
                         }
                     }
@@ -8283,6 +8635,7 @@ fun SettingsScreen(
                                 StationSourceFilter.RWTH -> KlimaStore.setMapRwthPhysikEnabled(context, true)
                                 StationSourceFilter.EDKA -> KlimaStore.setMapEdkaEnabled(context, true)
                                 StationSourceFilter.COMMUNITY -> KlimaStore.setMapCommunityEnabled(context, true)
+                                StationSourceFilter.MANNHEIM -> KlimaStore.setMapMannheimEnabled(context, true)
                                 else -> Unit
                             }
                             pendingEnableSource = null
@@ -9606,6 +9959,16 @@ fun InfoScreen(
                                 urlLabel = "sensor.community",
                                 onClick = {
                                     openExternalUrl(SensorCommunityApi.SOURCE_URL)
+                                }
+                            )
+
+                            ExternalLinkCard(
+                                icon = Icons.Default.LocationCity,
+                                title = "Smart City Mannheim (Stadtklima)",
+                                description = "Kommunales Stadtklima-Messnetz der Stadt Mannheim mit baugleichen MACspeeDZ-Sensoren (dl-de/by-2-0, alle 17 Stadtbezirke live + ~400 weitere Standorte per Tipp + Open-Data-Archiv).",
+                                urlLabel = "smartmannheim.de",
+                                onClick = {
+                                    openExternalUrl(MannheimClimateApi.SOURCE_URL)
                                 }
                             )
 

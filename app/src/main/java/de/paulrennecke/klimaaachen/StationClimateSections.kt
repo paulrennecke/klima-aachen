@@ -126,9 +126,11 @@ fun StationDetails(
     airQualityStations: List<LanuvAirQualityStation>,
     rwthPhysikStation: RwthPhysikStation? = null,
     dwdOrsbachStation: DwdOrsbachStation? = null,
+    mannheimStations: List<MannheimClimateStation> = emptyList(),
     stationTrends: Map<String, Int>,
     referenceLocation: GeoPoint,
-    onPinnedChanged: (String, Boolean) -> Unit
+    onPinnedChanged: (String, Boolean) -> Unit,
+    onSelectMannheimStation: (MannheimClimateStation) -> Unit = {}
 ) {
     val context = LocalContext.current
     var pinned by remember(station.name) { mutableStateOf(KlimaStore.pinnedStations(context).contains(station.name)) }
@@ -203,6 +205,14 @@ fun StationDetails(
             isStale = isStale,
             showGustColumn = true
         )
+
+        if (mannheimStations.isNotEmpty()) {
+            StationWeatherTwinPill(
+                station = station,
+                mannheimStations = mannheimStations,
+                onSelectMannheimStation = onSelectMannheimStation
+            )
+        }
 
         StationClimateHistoryCompareCard(
             primaryKey = station.name,

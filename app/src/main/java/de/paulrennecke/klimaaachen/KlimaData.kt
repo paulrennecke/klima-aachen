@@ -338,7 +338,7 @@ data class WidgetDisplayState(
 object KlimaStore {
     private const val PREFS = "klima"
     private const val KEY_MIGRATION_VERSION = "prefsMigrationVersion"
-    private const val CURRENT_MIGRATION_VERSION = 131
+    private const val CURRENT_MIGRATION_VERSION = 133
     @Volatile private var migratedInProcess = false
     val DEFAULT_LOCATION = 50.7753 to 6.0839
 
@@ -399,6 +399,13 @@ object KlimaStore {
                     editor.putStringSet("ignoredMetrics", cleaned)
                 }
                 editor.remove("ignoresSeededV1")
+            }
+        }
+        if (storedVersion < 133) {
+            // Ensure newly added optional Mannheim source starts deactivated on existing installs too.
+            if (p.contains("removedSources")) {
+                val existingRemoved = p.getStringSet("removedSources", DEFAULT_REMOVED_SOURCES)?.toSet() ?: DEFAULT_REMOVED_SOURCES
+                editor.putStringSet("removedSources", existingRemoved + "MANNHEIM")
             }
         }
         editor.putInt(KEY_MIGRATION_VERSION, CURRENT_MIGRATION_VERSION).commit()
@@ -622,7 +629,7 @@ object KlimaStore {
         prefs(c).edit().remove("dismissedDwdAlertIds").commit()
     }
 
-    val DEFAULT_REMOVED_SOURCES: Set<String> = setOf("RWTH", "EDKA", "COMMUNITY")
+    val DEFAULT_REMOVED_SOURCES: Set<String> = setOf("RWTH", "EDKA", "COMMUNITY", "MANNHEIM")
 
     fun removedSources(c: Context): Set<String> {
         val p = prefs(c)
@@ -829,6 +836,14 @@ object KlimaStore {
     @SuppressLint("ApplySharedPref")
     fun setMapCommunityEnabled(c: Context, enabled: Boolean) {
         prefs(c).edit().putBoolean("mapCommunityEnabled", enabled).commit()
+    }
+
+    fun isMapMannheimEnabled(c: Context): Boolean =
+        prefs(c).getBoolean("mapMannheimEnabled", true)
+
+    @SuppressLint("ApplySharedPref")
+    fun setMapMannheimEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean("mapMannheimEnabled", enabled).commit()
     }
 
     fun missingMetricDisplayMode(c: Context): MissingMetricDisplayMode {
@@ -1083,6 +1098,7 @@ object KlimaStore {
             .remove("mapRwthPhysikEnabled")
             .remove("mapEdkaEnabled")
             .remove("mapCommunityEnabled")
+            .remove("mapMannheimEnabled")
             .remove("mapTreeOverlay")
             .remove("mapDistrictOverlay")
             .remove("mapRadarEnabled")

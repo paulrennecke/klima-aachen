@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
@@ -185,6 +186,17 @@ internal enum class StationSourceFilter(
         calibrationBadge = "Bürgerdaten · unkalibriert",
         dataSummary = "Private Citizen-Science-Sensoren im 8-km-Umkreis mit Feinstaub (PM2.5, PM10) sowie teilweise Temperatur, Luftfeuchte und Luftdruck.",
         calibrationSummary = "Nicht amtlich kalibriert oder genormt. Je nach DIY-Sensortyp (z. B. SDS011, BME280), Montageort (Sonne/Hauswand) und hoher Luftfeuchtigkeit können Messwerte deutlich von Referenzstationen abweichen."
+    ),
+    MANNHEIM(
+        "Mannheim",
+        Icons.Default.LocationCity,
+        "Stadtklima Mannheim · Smart City (MACspeeDZ)",
+        "Kommunales Klimamessnetz Mannheim – baugleiche Sensoren wie Klimanetz Aachen (smartmannheim.de, dl-de/by-2-0).",
+        MannheimClimateApi.SOURCE_URL,
+        isDefaultEnabled = false,
+        calibrationBadge = "Kommunal · MACspeeDZ",
+        dataSummary = "Alle 17 Mannheimer Stadtbezirke live + ~400 weitere Sensor-Standorte per Tipp auf der Karte nachladbar (Temperatur, Luftfeuchte, Luftdruck, Sonne, Wind & Böen, plus Städtevergleich & Open-Data-Archiv).",
+        calibrationSummary = "Baugleiche kommunale MACspeeDZ-Sensoren wie im Klimamessnetz Aachen (regelmäßig gewartet, stadtnah montiert). Wegen des API-Limits (30 Abrufe/Std.) werden die 17 Bezirks-Hauptstationen direkt geladen und alle weiteren Punkte erst beim Antippen live abgefragt."
     )
 }
 
@@ -313,6 +325,7 @@ internal fun StationListSheet(
     dwdOrsbachStation: DwdOrsbachStation?,
     edkaStation: EdkaStation?,
     communityStations: List<CommunitySensorStation>,
+    mannheimStations: List<MannheimClimateStation> = emptyList(),
     pinnedStationNames: Set<String>,
     referenceLocation: GeoPoint,
     trends: Map<String, Int>,
@@ -331,7 +344,8 @@ internal fun StationListSheet(
     onSelectRwthKlimageoStation: (RwthKlimageoStation) -> Unit,
     onSelectDwdOrsbachStation: (DwdOrsbachStation) -> Unit,
     onSelectEdkaStation: (EdkaStation) -> Unit,
-    onSelectCommunityStation: (CommunitySensorStation) -> Unit
+    onSelectCommunityStation: (CommunitySensorStation) -> Unit,
+    onSelectMannheimStation: (MannheimClimateStation) -> Unit = {}
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -380,6 +394,7 @@ internal fun StationListSheet(
         dwdOrsbachStation,
         edkaStation,
         communityStations,
+        mannheimStations,
         pinnedStationNames,
         referenceLocation,
         trends,
@@ -644,6 +659,38 @@ internal fun StationListSheet(
                     dotColor = metricEntryColor(mv),
                     searchTokens = "community sensor feinstaub pm10 pm25 luftdaten",
                     onClick = { onSelectCommunityStation(sc) }
+                )
+            )
+        }
+
+        // 9) Stadtklima Mannheim (Smart City / MACspeeDZ)
+        mannheimStations.forEach { ma ->
+            val dist = KlimaApi.distanceKm(referenceLocation.latitude, referenceLocation.longitude, ma.lat, ma.lon)
+            val sensor = ma.toClimateSensor(referenceLocation.latitude, referenceLocation.longitude)
+            val mv = selectedMetric.extractValue(sensor)
+            val sub = listOfNotNull(
+                "${formatNum(dist, 0)} km",
+                ma.humidity?.let { "${formatNum(it, 0)}%" },
+                ma.pressureHpa?.let { "${formatNum(it, 0)} hPa" },
+                ma.solarRadiation?.let { "${formatNum(it, 0)} W/m²" },
+                ma.sensorCode
+            ).joinToString(" · ")
+            list.add(
+                UnifiedStationEntry(
+                    uniqueKey = "ma:${ma.id}",
+                    source = StationSourceFilter.MANNHEIM,
+                    name = ma.displayName,
+                    distanceKm = dist,
+                    temperature = ma.temperature,
+                    windSpeed = ma.windSpeed,
+                    solarRadiation = ma.solarRadiation,
+                    metricValue = mv,
+                    subtitle = sub,
+                    trailingPrimary = formatMetricTrailing(mv),
+                    trailingColor = metricEntryColor(mv),
+                    dotColor = metricEntryColor(mv),
+                    searchTokens = "mannheim smart city macspeedz ${ma.districtName.lowercase(Locale.GERMANY)} ${ma.sensorCode.lowercase(Locale.GERMANY)}",
+                    onClick = { onSelectMannheimStation(ma) }
                 )
             )
         }
@@ -1144,7 +1191,8 @@ internal fun StationListSheet(
                                     StationSourceFilter.DWD -> SubtleDwdPill()
                                     StationSourceFilter.EDKA -> SubtleEdkaPill()
                                     StationSourceFilter.NRW -> SubtleNrwPill()
-                                                            StationSourceFilter.COMMUNITY -> SubtleCommunityPill()
+                                    StationSourceFilter.COMMUNITY -> SubtleCommunityPill()
+                                    StationSourceFilter.MANNHEIM -> SubtleMannheimPill()
                                     else -> Unit
                                 }
                                 if (entry.isPinned) {
