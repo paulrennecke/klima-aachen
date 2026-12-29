@@ -857,16 +857,18 @@ object KlimaStore {
     }
 
     // --- Switchable Launcher App Icon ---
+    private const val APP_NAMESPACE = "de.paulrennecke.klimaaachen"
+
     fun appIconStyle(c: Context): AppIconStyle {
         val pm = c.packageManager
         val expressiveState = pm.getComponentEnabledSetting(
-            ComponentName(c.packageName, "${c.packageName}.${AppIconStyle.EXPRESSIVE.aliasName}")
+            ComponentName(c.packageName, "$APP_NAMESPACE.${AppIconStyle.EXPRESSIVE.aliasName}")
         )
         if (expressiveState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
             return AppIconStyle.EXPRESSIVE
         }
         val classicState = pm.getComponentEnabledSetting(
-            ComponentName(c.packageName, "${c.packageName}.${AppIconStyle.CLASSIC.aliasName}")
+            ComponentName(c.packageName, "$APP_NAMESPACE.${AppIconStyle.CLASSIC.aliasName}")
         )
         if (classicState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
             return AppIconStyle.CLASSIC
@@ -879,14 +881,14 @@ object KlimaStore {
     fun setAppIconStyle(c: Context, style: AppIconStyle) {
         prefs(c).edit().putString("appIconStyle", style.key).commit()
         val pm = c.packageManager
-        val enableTarget = ComponentName(c.packageName, "${c.packageName}.${style.aliasName}")
+        val enableTarget = ComponentName(c.packageName, "$APP_NAMESPACE.${style.aliasName}")
         pm.setComponentEnabledSetting(
             enableTarget,
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP
         )
         AppIconStyle.entries.filter { it != style }.forEach { other ->
-            val disableTarget = ComponentName(c.packageName, "${c.packageName}.${other.aliasName}")
+            val disableTarget = ComponentName(c.packageName, "$APP_NAMESPACE.${other.aliasName}")
             pm.setComponentEnabledSetting(
                 disableTarget,
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED,

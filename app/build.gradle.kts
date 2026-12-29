@@ -68,6 +68,11 @@ android {
             dimension = "distribution"
             buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "false")
         }
+        create("mannheim") {
+            dimension = "distribution"
+            applicationIdSuffix = ".mannheim"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "false")
+        }
     }
 
     buildFeatures {
